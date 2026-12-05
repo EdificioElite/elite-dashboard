@@ -113,4 +113,10 @@ export const contadoresUltimaIngestaTimestamp = new Gauge({
   help: 'Epoch (segundos) de la última ingesta de contadores exitosa',
 });
 
+export const docsTokensTotal = new Counter({
+  name: 'dashboard_docs_tokens_total',
+  help: 'Total de tokens de documentación emitidos',
+  labelNames: ['outcome'],
+});
+
 export { register };

@@ -354,6 +354,17 @@
       "targets": [
         { "refId": "A", "expr": "sum by (device_identification) (increase(dashboard_contadores_resets_total{env=\"$env\"}[5m]))", "datasource": { "type": "prometheus", "uid": "eezd2pur0jy80e" }, "legendFormat": "{{device_identification}}" }
       ]
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Tokens de documentación emitidos",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 96 },
+      "datasource": { "type": "prometheus", "uid": "eezd2pur0jy80e" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "sum by (outcome) (increase(dashboard_docs_tokens_total{env=\"$env\"}[5m]))", "datasource": { "type": "prometheus", "uid": "eezd2pur0jy80e" }, "legendFormat": "{{outcome}}" }
+      ]
     }
   ]
 }

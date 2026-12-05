@@ -9,6 +9,9 @@ import NavSection from './NavSection';
 import SelfPasswordModal from './SelfPasswordModal';
 import VersionFooter from './VersionFooter';
 
+const DOCS_EMERGENCY_URL =
+  import.meta.env.VITE_DOCS_EMERGENCY_URL || 'https://docs-offline.edificioelite.com';
+
 export default function Header() {
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
@@ -115,6 +118,17 @@ export default function Header() {
               <div className="px-4 py-2 text-[11px] text-cocoa/40 border-b border-cocoa/6 font-mono">
                 {user?.email}
               </div>
+              {showAdmin && (
+                <a
+                  href={DOCS_EMERGENCY_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  role="menuitem"
+                  className="block w-full text-left px-4 py-2.5 text-[13px] text-cocoa/70 hover:text-cocoa hover:bg-accent/5 no-underline font-sans"
+                >
+                  Documentación (emergencia)
+                </a>
+              )}
               <button
                 onClick={() => { setOpen(false); setShowPasswordModal(true); }}
                 className="w-full text-left px-4 py-2.5 text-[13px] text-cocoa/70 hover:text-cocoa hover:bg-accent/5 bg-transparent border-none cursor-pointer font-sans"
