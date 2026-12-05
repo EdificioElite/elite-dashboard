@@ -26,6 +26,18 @@ export function validateConfig(): void {
       'CONTADORES_INGEST_USER y CONTADORES_INGEST_PASSWORD son obligatorios en producción.',
     );
   }
+
+  const docsSecret = process.env.DOCS_JWT_SECRET;
+  if (!docsSecret) {
+    throw new Error(
+      'DOCS_JWT_SECRET no está definido. Es obligatorio configurarlo en producción.',
+    );
+  }
+  if (docsSecret.length < 32) {
+    throw new Error(
+      'DOCS_JWT_SECRET es demasiado corto. Debe tener al menos 32 caracteres en producción.',
+    );
+  }
 }
 
 export const config = {
@@ -55,4 +67,5 @@ export const config = {
   contadoresIngestPassword: process.env.CONTADORES_INGEST_PASSWORD || '',
   contadoresUptimeUrl: process.env.CONTADORES_UPTIME_URL || '',
   contadoresStaleMinutes: +(process.env.CONTADORES_STALE_MINUTES || '120'),
+  docsJwtSecret: process.env.DOCS_JWT_SECRET || 'dev-docs-secret-change-me',
 };
