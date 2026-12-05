@@ -17,6 +17,13 @@ describe('sanitizeDocsPath', () => {
   it('defaults to the root', () => {
     expect(sanitizeDocsPath(null)).toBe('/');
   });
+
+  it('neutralizes control characters and backslashes', () => {
+    expect(sanitizeDocsPath('/\t/evil.com')).toBe('/');
+    expect(sanitizeDocsPath('/\n/evil.com')).toBe('/');
+    expect(sanitizeDocsPath('/\r/evil.com')).toBe('/');
+    expect(sanitizeDocsPath('/\\evil.com')).toBe('/');
+  });
 });
 
 describe('docsNextFromSearch', () => {
@@ -38,5 +45,12 @@ describe('docsNextFromSearch', () => {
 
   it('returns null without next', () => {
     expect(docsNextFromSearch('')).toBeNull();
+  });
+
+  it('rejects encoded control characters and backslashes', () => {
+    expect(docsNextFromSearch('?next=%2F%09%2Fevil.com')).toBeNull();
+    expect(docsNextFromSearch('?next=%2F%0A%2Fevil.com')).toBeNull();
+    expect(docsNextFromSearch('?next=%2F%0D%2Fevil.com')).toBeNull();
+    expect(docsNextFromSearch('?next=%2F%5Cevil.com')).toBeNull();
   });
 });

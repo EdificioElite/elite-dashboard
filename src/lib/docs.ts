@@ -1,20 +1,25 @@
-const DOCS_HOSTS = ['docs.edificioelite.com'];
+const DOCS_BASE = 'https://docs.edificioelite.com';
+const DOCS_ORIGIN = new URL(DOCS_BASE).origin;
 
 export function sanitizeDocsPath(value: string | null): string {
   if (!value) return '/';
-  if (!value.startsWith('/')) return '/';
-  if (value.startsWith('//') || value.startsWith('/\\')) return '/';
-  return value;
+  try {
+    const url = new URL(value, DOCS_BASE);
+    if (url.origin !== DOCS_ORIGIN) return '/';
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return '/';
+  }
 }
 
 export function docsNextFromSearch(search: string): string | null {
   const next = new URLSearchParams(search).get('next');
   if (!next) return null;
   try {
-    const url = new URL(next);
-    if (!DOCS_HOSTS.includes(url.hostname)) return null;
+    const url = new URL(next, DOCS_BASE);
+    if (url.origin !== DOCS_ORIGIN) return null;
     return `${url.pathname}${url.search}${url.hash}` || '/';
   } catch {
-    return next.startsWith('/') && !next.startsWith('//') ? next : null;
+    return null;
   }
 }
