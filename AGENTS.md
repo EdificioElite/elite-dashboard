@@ -129,3 +129,11 @@ NO especules sobre la causa de un fallo sin revisar los logs primero.
 
 - Los planes en `docs/superpowers/plans/` deben eliminarse tras ejecutarlos
 - Las specs en `docs/superpowers/specs/` se conservan como documentacion
+
+## Documentación interna
+
+La documentación de operación vive en el repo privado `EdificioElite/docs`.
+Cuando cambies el despliegue, las variables de entorno, los endpoints o el flujo
+de acceso del dashboard, abre una PR en ese repo actualizando la página
+correspondiente (`docs/infra/dashboards.md`, `docs/acceso/` o
+`docs/runbooks/`). Sin esa PR, el cambio está incompleto.
