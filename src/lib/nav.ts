@@ -1,12 +1,14 @@
 export interface NavItem {
   label: string;
   path: string;
+  external?: boolean;
 }
 
 export const ADMIN_NAV: NavItem[] = [
   { label: 'Vecinos', path: '/admin/vecinos' },
   { label: 'Usuarios', path: '/admin/usuarios' },
   { label: 'Aerotermia', path: '/admin/aerotermia' },
+  { label: 'Documentación', path: '/docs', external: true },
 ];
 
 export const EDIFICIO_NAV: NavItem[] = [

@@ -15,6 +15,20 @@ export default function NavSection({ label, tone = 'edificio', items, isActive, 
       <ul className="flex flex-col gap-0.5" role="list">
         {items.map((item) => {
           const active = isActive(item.path);
+          if (item.external) {
+            return (
+              <li key={item.path}>
+                <a
+                  href={item.path}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`block w-full text-left rounded-lg font-medium transition-colors ${itemClassName} text-cocoa/55 hover:text-cocoa hover:bg-cocoa/4`}
+                >
+                  {item.label}
+                </a>
+              </li>
+            );
+          }
           return (
             <li key={item.path}>
               <button

@@ -1,7 +1,11 @@
-import { useState, FormEvent } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useState, useEffect, FormEvent } from 'react';
+import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 import { canViewAdmin } from '../lib/roles';
+import { docsNextFromSearch } from '../lib/docs';
+
+const DOCS_EMERGENCY_URL =
+  import.meta.env.VITE_DOCS_EMERGENCY_URL || 'https://docs-offline.edificioelite.com';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -9,7 +13,16 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const login = useAuthStore((s) => s.login);
+  const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
+  const location = useLocation();
+  const docsNext = docsNextFromSearch(location.search);
+
+  useEffect(() => {
+    if (user && docsNext) {
+      navigate(`/docs?next=${encodeURIComponent(docsNext)}`, { replace: true });
+    }
+  }, [user, docsNext, navigate]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -17,8 +30,13 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await login(email, password);
-      const user = useAuthStore.getState().user;
-      navigate(user && canViewAdmin(user.role) ? '/admin' : '/dashboard');
+      const loggedUser = useAuthStore.getState().user;
+      const target = docsNext
+        ? `/docs?next=${encodeURIComponent(docsNext)}`
+        : loggedUser && canViewAdmin(loggedUser.role)
+          ? '/admin'
+          : '/dashboard';
+      navigate(target);
     } catch (err: any) {
       setError(err.message || 'Error al iniciar sesión');
     } finally {
@@ -113,6 +131,17 @@ export default function LoginPage() {
           <Link to="/recuperar-contrasena" className="text-sm text-accent hover:underline">
             ¿Olvidaste tu contraseña?
           </Link>
+        </div>
+
+        <div className="mt-4 text-center">
+          <a
+            href={DOCS_EMERGENCY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs text-cocoa/40 hover:text-accent"
+          >
+            Acceso de emergencia
+          </a>
         </div>
 
       </div>
