@@ -13,7 +13,7 @@ import ContactosPage from './pages/ContactosPage';
 import RegistroPage from './pages/RegistroPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
-import DocsRedirectPage from './pages/DocsRedirectPage';
+import DocsPage from './pages/DocsPage';
 import Header from './components/Header';
 import Sidebar from './components/Sidebar';
 import SkipLink from './components/SkipLink';
@@ -112,7 +112,7 @@ export default function App() {
           <Route path="/admin/usuarios" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><UsuariosPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/aerotermia" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><AdminAerotermiaPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/vecino/:piso" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><RedirectVecino /></ProtectedRoute>} />
-          <Route path="/docs" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><DocsRedirectPage /></ProtectedRoute>} />
+          <Route path="/docs" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><DocsPage /></ProtectedRoute>} />
           <Route path="/" element={<Navigate to="/inicio" replace />} />
           <Route path="*" element={<Navigate to="/inicio" replace />} />
         </Routes>
