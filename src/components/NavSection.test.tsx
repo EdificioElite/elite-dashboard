@@ -21,17 +21,38 @@ describe('NavSection', () => {
     expect(screen.getByRole('button', { name: 'Vecinos' })).toBeInTheDocument();
   });
 
-  it('renders external items as new-tab links', () => {
+  it('renders external items in the same window by default', () => {
     render(
       <NavSection
         label="Admin"
-        items={items}
+        items={[{ label: 'Documentación', path: '/docs', external: true }]}
         isActive={() => false}
         onSelect={() => {}}
       />,
     );
     const link = screen.getByRole('link', { name: 'Documentación' });
     expect(link).toHaveAttribute('href', '/docs');
+    expect(link).not.toHaveAttribute('target');
+    expect(link).not.toHaveAttribute('rel');
+  });
+
+  it('keeps a new tab when the item asks for it', () => {
+    render(
+      <NavSection
+        label="Admin"
+        items={[
+          {
+            label: 'Emergencia',
+            path: 'https://x.test',
+            external: true,
+            newTab: true,
+          },
+        ]}
+        isActive={() => false}
+        onSelect={() => {}}
+      />,
+    );
+    const link = screen.getByRole('link', { name: 'Emergencia' });
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });

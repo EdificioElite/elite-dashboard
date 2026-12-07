@@ -34,8 +34,12 @@ export default defineConfig({
         theme_color: '#1e40af',
         background_color: '#ffffff',
         display: 'standalone',
+        id: '/',
         start_url: '/',
         scope: '/',
+        scope_extensions: [
+          { type: 'origin', origin: 'https://docs.edificioelite.com' },
+        ],
         icons: [
           {
             src: '/images/favicons/android-chrome-192x192.png',

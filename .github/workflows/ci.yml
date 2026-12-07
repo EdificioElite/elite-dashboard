@@ -37,6 +37,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Check the PWA manifest
+        run: |
+          node -e "const m = JSON.parse(require('fs').readFileSync('dist/manifest.webmanifest', 'utf8')); if (m.id !== '/' || m.scope_extensions?.[0]?.origin !== 'https://docs.edificioelite.com') { console.error('Manifest inesperado:', JSON.stringify({ id: m.id, scope_extensions: m.scope_extensions })); process.exit(1); } console.log('Manifest correcto');"
 
   e2e:
     runs-on: ubuntu-latest
