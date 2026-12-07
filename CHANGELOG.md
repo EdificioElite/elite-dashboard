@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.22.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.21.5...v1.22.0) (2026-12-07)
+
+
+### Features
+
+* abrir la documentación dentro de la app ([#247](https://github.com/EdificioElite/elite-dashboard/issues/247)) ([d372f20](https://github.com/EdificioElite/elite-dashboard/commit/d372f20079fe922349e0d7364dc92f5dfea1cb03))
+* **docs:** abrir la documentación embebida en la app ([#249](https://github.com/EdificioElite/elite-dashboard/issues/249)) ([ec6e4ca](https://github.com/EdificioElite/elite-dashboard/commit/ec6e4ca3d18af4469d88ee37ca6e45a558dc2535))
+
 ## [1.21.5](https://github.com/EdificioElite/elite-dashboard/compare/v1.21.4...v1.21.5) (2026-12-05)
 
 
