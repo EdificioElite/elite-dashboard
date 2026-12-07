@@ -20,8 +20,8 @@ export default function NavSection({ label, tone = 'edificio', items, isActive, 
               <li key={item.path}>
                 <a
                   href={item.path}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  target={item.newTab ? '_blank' : undefined}
+                  rel={item.newTab ? 'noopener noreferrer' : undefined}
                   className={`block w-full text-left rounded-lg font-medium transition-colors ${itemClassName} text-cocoa/55 hover:text-cocoa hover:bg-cocoa/4`}
                 >
                   {item.label}

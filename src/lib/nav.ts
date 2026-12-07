@@ -2,6 +2,7 @@ export interface NavItem {
   label: string;
   path: string;
   external?: boolean;
+  newTab?: boolean;
 }
 
 export const ADMIN_NAV: NavItem[] = [
