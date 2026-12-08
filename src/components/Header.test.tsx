@@ -86,4 +86,57 @@ describe('Header', () => {
     expect(screen.getByText('Edificio').className).toContain('text-accent-dark');
     expect(screen.getByText('Admin').className).toContain('text-accent-2');
   });
+
+  async function openUserMenu() {
+    const { default: userEvent } = await import('@testing-library/user-event');
+    const user = userEvent.setup();
+    await user.click(screen.getByLabelText(/Menú de usuario/));
+  }
+
+  it('offers the documentation to admin from the user menu', async () => {
+    mockStore.mockReturnValue({
+      user: { vecino_piso: '1A', email: 'admin@test.com', role: 'admin' },
+      logout: vi.fn(),
+    });
+    renderHeader();
+    await openUserMenu();
+    expect(screen.getByRole('menuitem', { name: 'Documentación' })).toHaveAttribute(
+      'href',
+      '/docs',
+    );
+  });
+
+  it('offers the documentation to directiva from the user menu', async () => {
+    mockStore.mockReturnValue({
+      user: { vecino_piso: '1A', email: 'directiva@test.com', role: 'directiva' },
+      logout: vi.fn(),
+    });
+    renderHeader();
+    await openUserMenu();
+    expect(screen.getByRole('menuitem', { name: 'Documentación' })).toHaveAttribute(
+      'href',
+      '/docs',
+    );
+  });
+
+  it('does not offer the documentation to vecinos', async () => {
+    renderHeader();
+    await openUserMenu();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Documentación' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('does not link to the emergency documentation', async () => {
+    mockStore.mockReturnValue({
+      user: { vecino_piso: '1A', email: 'admin@test.com', role: 'admin' },
+      logout: vi.fn(),
+    });
+    renderHeader();
+    await openUserMenu();
+    expect(screen.queryByText(/emergencia/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('menuitem', { name: /emergencia/i }),
+    ).not.toBeInTheDocument();
+  });
 });

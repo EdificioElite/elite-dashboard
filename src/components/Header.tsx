@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 import { canViewAdmin } from '../lib/roles';
 import { ADMIN_NAV, EDIFICIO_NAV } from '../lib/nav';
@@ -8,9 +8,6 @@ import Icon from './Icon';
 import NavSection from './NavSection';
 import SelfPasswordModal from './SelfPasswordModal';
 import VersionFooter from './VersionFooter';
-
-const DOCS_EMERGENCY_URL =
-  import.meta.env.VITE_DOCS_EMERGENCY_URL || 'https://docs-offline.edificioelite.com';
 
 export default function Header() {
   const { user, logout } = useAuthStore();
@@ -119,15 +116,14 @@ export default function Header() {
                 {user?.email}
               </div>
               {showAdmin && (
-                <a
-                  href={DOCS_EMERGENCY_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <Link
+                  to="/docs"
                   role="menuitem"
+                  onClick={() => setOpen(false)}
                   className="block w-full text-left px-4 py-2.5 text-[13px] text-cocoa/70 hover:text-cocoa hover:bg-accent/5 no-underline font-sans"
                 >
-                  Documentación (emergencia)
-                </a>
+                  Documentación
+                </Link>
               )}
               <button
                 onClick={() => { setOpen(false); setShowPasswordModal(true); }}
