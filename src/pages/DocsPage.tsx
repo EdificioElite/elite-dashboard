@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import { sanitizeDocsPath } from '../lib/docs';
-import Icon from '../components/Icon';
+import Header from '../components/Header';
 
 const DOCS_URL = import.meta.env.VITE_DOCS_URL || 'https://docs.edificioelite.com';
 
@@ -35,25 +35,10 @@ export default function DocsPage() {
 
   return (
     <div className="flex h-[100dvh] flex-col bg-cream">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-cocoa/10 px-2">
-        <Link
-          to="/inicio"
-          aria-label="Volver al dashboard"
-          className="flex min-h-[44px] items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-cocoa/70 transition-colors hover:bg-cocoa/5 hover:text-cocoa"
-        >
-          <Icon name="chevronLeft" size={16} />
-          Volver
-        </Link>
-        <span className="eyebrow">Documentación</span>
-        <a
-          href={DOCS_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Abrir fuera"
-          className="flex min-h-[44px] items-center rounded-lg px-2 text-[13px] font-medium text-cocoa/50 transition-colors hover:bg-cocoa/5 hover:text-cocoa"
-        >
-          Abrir
-        </a>
+      {/* La misma barra que el resto de la app. En móvil se oculta: la
+          documentación lleva una sola barra, la suya, con el logo de la app. */}
+      <div className="hidden shrink-0 lg:block">
+        <Header />
       </div>
       {error ? (
         <div className="flex flex-1 items-center justify-center p-4">

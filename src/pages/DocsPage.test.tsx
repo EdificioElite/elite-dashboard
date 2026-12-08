@@ -4,6 +4,9 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import DocsPage from './DocsPage';
 
 vi.mock('../api/client', () => ({ apiFetch: vi.fn() }));
+vi.mock('../components/Header', () => ({
+  default: () => <header data-testid="dashboard-header" />,
+}));
 
 import { apiFetch } from '../api/client';
 
@@ -49,25 +52,18 @@ describe('DocsPage', () => {
     );
   });
 
-  it('offers a way back to the dashboard', async () => {
+  it('uses the dashboard header instead of its own bar', async () => {
     apiFetchMock.mockResolvedValue({ token: 'abc' });
 
     renderAt('');
 
+    expect(screen.getByTestId('dashboard-header')).toBeInTheDocument();
     expect(
-      screen.getByRole('link', { name: 'Volver al dashboard' }),
-    ).toHaveAttribute('href', '/inicio');
-  });
-
-  it('opens the docs outside the app on demand', async () => {
-    apiFetchMock.mockResolvedValue({ token: 'abc' });
-
-    renderAt('');
-
-    const open = screen.getByRole('link', { name: 'Abrir fuera' });
-    expect(open).toHaveAttribute('href', 'https://docs.edificioelite.com');
-    expect(open).toHaveAttribute('target', '_blank');
-    expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+      screen.queryByRole('link', { name: 'Volver al dashboard' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Abrir fuera' }),
+    ).not.toBeInTheDocument();
   });
 
   it('shows an error when the token request fails', async () => {
