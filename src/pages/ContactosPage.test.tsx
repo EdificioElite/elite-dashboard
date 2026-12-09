@@ -110,6 +110,33 @@ describe('ContactosPage', () => {
     expect(screen.getByText('www.lizamamultiservicios.com')).toBeInTheDocument();
   });
 
+  it('renders Rapid Control card', () => {
+    render(
+      <MemoryRouter>
+        <ContactosPage />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('Control de Plagas')).toBeInTheDocument();
+    expect(screen.getByText('Rapid Control')).toBeInTheDocument();
+    expect(screen.getByText('91 878 71 53')).toBeInTheDocument();
+    expect(screen.getByText('900 264 236')).toBeInTheDocument();
+    expect(screen.getByText('info@rapidcontrolplagas.com')).toBeInTheDocument();
+    expect(screen.getByText('www.rapidcontrolplagas.com')).toBeInTheDocument();
+  });
+
+  it('renders Excom card', () => {
+    render(
+      <MemoryRouter>
+        <ContactosPage />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('Internet')).toBeInTheDocument();
+    expect(screen.getByText('Excom')).toBeInTheDocument();
+    expect(screen.getByText('911 096 555')).toBeInTheDocument();
+    expect(screen.getByText('info.madfibra@excom.es')).toBeInTheDocument();
+    expect(screen.getByText('www.madridfibra.es')).toBeInTheDocument();
+  });
+
   it('renders Mayns card', () => {
     render(
       <MemoryRouter>
@@ -194,7 +221,7 @@ describe('ContactosPage', () => {
     );
     const links = screen.getAllByRole('link');
     const emails = links.filter((l) => l.getAttribute('href')?.startsWith('mailto:'));
-    expect(emails.length).toBe(10);
+    expect(emails.length).toBe(12);
   });
 
   it('renders phone as tel links', () => {
@@ -205,6 +232,6 @@ describe('ContactosPage', () => {
     );
     const links = screen.getAllByRole('link');
     const tels = links.filter((l) => l.getAttribute('href')?.startsWith('tel:'));
-    expect(tels.length).toBe(16);
+    expect(tels.length).toBe(19);
   });
 });
