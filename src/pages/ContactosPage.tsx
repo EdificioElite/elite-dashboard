@@ -52,6 +52,18 @@ const CONTACTS: ContactEntry[] = [
     ],
   },
   {
+    title: 'Control de Plagas',
+    subtitle: 'Rapid Control',
+    icon: 'shield',
+    color: '#8a6d3b',
+    details: [
+      { label: 'Teléfono', value: '91 878 71 53', href: 'tel:+34918787153', icon: 'phone' },
+      { label: 'Teléfono', value: '900 264 236', href: 'tel:+34900264236', icon: 'phone' },
+      { label: 'Email', value: 'info@rapidcontrolplagas.com', href: 'mailto:info@rapidcontrolplagas.com', icon: 'mail' },
+      { label: 'Web', value: 'www.rapidcontrolplagas.com', href: 'https://www.rapidcontrolplagas.com', icon: 'eye' },
+    ],
+  },
+  {
     title: 'Piscina',
     subtitle: 'Funny & Pool S.L.',
     icon: 'waves',
@@ -144,6 +156,17 @@ const CONTACTS: ContactEntry[] = [
       { label: 'Teléfono', value: '900 225 235', href: 'tel:+34900225235', icon: 'phone' },
       { label: 'Email', value: 'clientes@tuiberdrola.es', href: 'mailto:clientes@tuiberdrola.es', icon: 'mail' },
       { label: 'Web', value: 'www.iberdrola.es', href: 'https://www.iberdrola.es', icon: 'eye' },
+    ],
+  },
+  {
+    title: 'Internet',
+    subtitle: 'Excom',
+    icon: 'wifi',
+    color: '#4f7f9e',
+    details: [
+      { label: 'Teléfono', value: '911 096 555', href: 'tel:+34911096555', icon: 'phone' },
+      { label: 'Email', value: 'info.madfibra@excom.es', href: 'mailto:info.madfibra@excom.es', icon: 'mail' },
+      { label: 'Web', value: 'www.madridfibra.es', href: 'https://www.madridfibra.es', icon: 'eye' },
     ],
   },
   {
