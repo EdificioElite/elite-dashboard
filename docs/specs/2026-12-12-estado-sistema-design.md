@@ -84,6 +84,7 @@ Respuesta:
       "serial_number": "…",
       "ultimaLectura": "2026-12-12T21:25:00.000Z",
       "desfaseRelojMin": 3,
+      "relojContador": "2026-12-12T22:22:00",
       "estados": ["desactualizado"],
       "resets": []
     }
@@ -116,6 +117,9 @@ Reglas:
   `detectarResets` a esas claves.
 - `resumen.resets` cuenta **contadores** con al menos un campo con reset, no
   campos sueltos.
+- `relojContador` es la hora que reporta el contador, en formato
+  `YYYY-MM-DDTHH:mm:ss` y sin zona (hora local de Madrid). La tabla la muestra
+  encima del desfase.
 - Orden: primero los que tienen algún estado, después por `piso`.
 
 | Columna de `detectarResets` | `campo` en la API |

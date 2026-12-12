@@ -49,7 +49,7 @@ describe('GET /api/admin/estado', () => {
         // 1B: lectura de hace 20 min → faltante
         { piso: '1B', device_identification: 'B', serial_number: '2', created: iso(20 * 60_000), desfase_min: 0, energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
         // 1C: reloj 180 min por detrás → desactualizado
-        { piso: '1C', device_identification: 'C', serial_number: '3', created: iso(60_000), desfase_min: 180, energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
+        { piso: '1C', device_identification: 'C', serial_number: '3', created: iso(60_000), desfase_min: 180, reloj_contador: '2026-12-12T20:20:00', energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
         // 1D: al día
         { piso: '1D', device_identification: 'D', serial_number: '4', created: iso(60_000), desfase_min: 0, energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
       ]});
@@ -62,6 +62,7 @@ describe('GET /api/admin/estado', () => {
     expect(porPiso['1B'].estados).toEqual(['faltante']);
     expect(porPiso['1C'].estados).toEqual(['desactualizado']);
     expect(porPiso['1C'].desfaseRelojMin).toBe(180);
+    expect(porPiso['1C'].relojContador).toBe('2026-12-12T20:20:00');
     expect(porPiso['1D'].estados).toEqual([]);
     expect(porPiso['1D'].desfaseRelojMin).toBe(0);
     expect(res.body.contadores[res.body.contadores.length - 1].piso).toBe('1D');

@@ -14,8 +14,9 @@ const foto = (over: any = {}) => ({
   umbrales: { faltanteMin: 15, desactualizadoMin: 120, paradaMin: 30 },
   resumen: { esperados: 2, conLectura: 1, faltantes: 1, desactualizados: 0, resets: 1 },
   contadores: [
-    { piso: '1A', device_identification: 'A', serial_number: '1', ultimaLectura: new Date().toISOString(), desfaseRelojMin: 2, estados: ['reset'], resets: [{ campo: 'calor' }] },
-    { piso: '1B', device_identification: 'B', serial_number: '2', ultimaLectura: null, desfaseRelojMin: null, estados: ['faltante'], resets: [] },
+    { piso: '1A', device_identification: 'A', serial_number: '1', ultimaLectura: new Date().toISOString(), desfaseRelojMin: 2, relojContador: '2026-12-12T23:41:00', estados: ['reset'], resets: [{ campo: 'calor' }] },
+    { piso: '1B', device_identification: 'B', serial_number: '2', ultimaLectura: null, desfaseRelojMin: null, relojContador: null, estados: ['faltante'], resets: [] },
+    { piso: '1C', device_identification: 'C', serial_number: '3', ultimaLectura: new Date().toISOString(), desfaseRelojMin: 5, relojContador: '2026-12-12T23:40:00', estados: [], resets: [] },
   ],
   ...over,
 });
@@ -32,7 +33,13 @@ describe('EstadoPage', () => {
     expect(screen.getByText('Reset')).toBeInTheDocument();
     expect(screen.getByText('Faltante')).toBeInTheDocument();
     expect(screen.getByText('+2 min')).toBeInTheDocument();
+    expect(screen.getByText('12/12/2026, 23:41')).toBeInTheDocument();
+    expect(screen.getByText('12/12/2026, 23:40')).toBeInTheDocument();
     expect(screen.getByText(/hora local de Madrid/i)).toBeInTheDocument();
+    const ok = screen.getByText('OK');
+    expect(ok.className).toContain('text-cream');
+    const verde = screen.getByText('+5 min');
+    expect(verde.style.color).toBe('var(--sage)');
   });
 
   it('muestra el aviso si la ingesta está parada', async () => {

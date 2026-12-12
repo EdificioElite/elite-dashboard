@@ -11,6 +11,7 @@ interface EstadoContador {
   serial_number: string;
   ultimaLectura: string | null;
   desfaseRelojMin: number | null;
+  relojContador: string | null;
   estados: Estado[];
   resets: Array<{ campo: CampoReset }>;
 }
@@ -59,6 +60,15 @@ function fechaLocal(iso: string | null): string {
 function formatoMinutos(valor: number | null): string {
   if (valor === null) return '—';
   return `${valor > 0 ? '+' : ''}${valor} min`;
+}
+
+function fechaContador(valor: string | null): string {
+  if (!valor) return '—';
+  const [fecha, hora] = valor.split('T');
+  if (!fecha || !hora) return valor;
+  const [anio, mes, dia] = fecha.split('-');
+  const [hh, mm] = hora.split(':');
+  return `${dia}/${mes}/${anio}, ${hh}:${mm}`;
 }
 
 function hace(iso: string | null): string {
@@ -219,12 +229,36 @@ export default function EstadoPage() {
                           </td>
                           <td>{fechaLocal(c.ultimaLectura)}</td>
                           <td className="text-center">
-                            {formatoMinutos(c.desfaseRelojMin)}
+                            <div className="flex flex-col items-center gap-0.5">
+                              {c.relojContador && (
+                                <span className="text-[11px] text-cocoa/50">{fechaContador(c.relojContador)}</span>
+                              )}
+                              {c.desfaseRelojMin === null ? (
+                                <span className="text-cocoa/30">—</span>
+                              ) : (
+                                <span
+                                  className="text-[11px] font-semibold"
+                                  style={{
+                                    color:
+                                      Math.abs(c.desfaseRelojMin) < foto.umbrales.desactualizadoMin
+                                        ? 'var(--sage)'
+                                        : 'var(--accent-2)',
+                                  }}
+                                >
+                                  {formatoMinutos(c.desfaseRelojMin)}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td>
                             <div className="flex flex-wrap items-center gap-1.5">
                               {c.estados.length === 0 ? (
-                                <span className="text-[11px] font-semibold text-sage">OK</span>
+                                <span
+                                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream"
+                                  style={{ background: 'var(--sage)' }}
+                                >
+                                  OK
+                                </span>
                               ) : (
                                 c.estados.map((e) => <ChipEstado key={e} estado={e} />)
                               )}
@@ -240,7 +274,8 @@ export default function EstadoPage() {
                     </tbody>
                   </table>
                   <p className="mt-3 text-[11px] text-cocoa/40">
-                    Reloj: diferencia con la hora local de Madrid. Positivo = contador atrasado; negativo = adelantado.
+                    Reloj: la hora superior es la del contador; el desfase se calcula con la hora local de Madrid.
+                    Positivo = contador atrasado; negativo = adelantado.
                   </p>
                 </div>
               )}
