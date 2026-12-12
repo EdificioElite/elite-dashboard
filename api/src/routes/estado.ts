@@ -56,7 +56,7 @@ router.get(
       const filasRes = await query(`
         SELECT v.piso, v.device_identification, v.serial_number,
                c.created,
-               EXTRACT(EPOCH FROM (c.created - (c.datetime_inst_value_0_0_0 AT TIME ZONE 'UTC'))) / 60 AS desfase_min,
+               EXTRACT(EPOCH FROM ((c.created AT TIME ZONE 'Europe/Madrid') - c.datetime_inst_value_0_0_0)) / 60 AS desfase_min,
                c.energy_wh_inst_value_0_0_0,
                c.energy_manufacturer_specific_02_wh_inst_value_0_0_0,
                c.volume_m3_inst_value_0_0_0,

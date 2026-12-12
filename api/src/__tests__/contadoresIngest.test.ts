@@ -141,6 +141,21 @@ describe('detectarDesactualizados', () => {
     ];
     expect(detectarDesactualizados(rows, 120)).toHaveLength(0);
   });
+
+  it('compara el reloj del contador en hora local de Madrid', () => {
+    // `created` va en UTC; el contador reporta las 22:00 de Madrid (CEST).
+    const sincronizado = [
+      { 'device-identification': '72569463', created: '2026-07-01 20:00:00', 'datetime,,inst-value,0,0,0': '2026-07-01 22:00:00' },
+    ];
+    expect(detectarDesactualizados(sincronizado, 120)).toHaveLength(0);
+
+    const atrasado = [
+      { 'device-identification': '72569463', created: '2026-07-01 20:00:00', 'datetime,,inst-value,0,0,0': '2026-07-01 19:59:00' },
+    ];
+    const res = detectarDesactualizados(atrasado, 120);
+    expect(res).toHaveLength(1);
+    expect(res[0].stalenessMin).toBeGreaterThanOrEqual(120);
+  });
 });
 
 describe('detectarResets', () => {

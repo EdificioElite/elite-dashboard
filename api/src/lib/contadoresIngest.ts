@@ -103,6 +103,33 @@ export interface Desactualizado {
   stalenessMin: number;
 }
 
+// `created` viene en UTC; el reloj del contador viene en hora local de Madrid.
+// Se comparan ambos como hora de pared para que un contador sincronizado dé 0.
+function horaMadrid(utc: string): number {
+  const normalizado = utc.includes('T') ? utc : utc.replace(' ', 'T') + 'Z';
+  const fecha = new Date(normalizado);
+  if (Number.isNaN(fecha.getTime())) return NaN;
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(fecha);
+  const p: Record<string, string> = {};
+  for (const parte of partes) {
+    if (parte.type !== 'literal') p[parte.type] = parte.value;
+  }
+  return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}Z`);
+}
+
+function horaRelojContador(datetime: string): number {
+  return Date.parse(datetime.replace(' ', 'T') + 'Z');
+}
+
 export function detectarDesactualizados(rows: CsvRow[], staleMinutes: number): Desactualizado[] {
   const latest = new Map<string, CsvRow>();
   for (const row of rows) {
@@ -118,8 +145,8 @@ export function detectarDesactualizados(rows: CsvRow[], staleMinutes: number): D
     const created = row['created'] ?? '';
     const datetime = row['datetime,,inst-value,0,0,0'] ?? '';
     if (!created || !datetime) continue;
-    const stalenessMin = (Date.parse(created) - Date.parse(datetime)) / 60000;
-    if (stalenessMin >= staleMinutes) {
+    const stalenessMin = (horaMadrid(created) - horaRelojContador(datetime)) / 60000;
+    if (Number.isFinite(stalenessMin) && stalenessMin >= staleMinutes) {
       result.push({ device_identification: id, stalenessMin });
     }
   }

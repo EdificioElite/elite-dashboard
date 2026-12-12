@@ -56,6 +56,11 @@ function fechaLocal(iso: string | null): string {
   });
 }
 
+function formatoMinutos(valor: number | null): string {
+  if (valor === null) return '—';
+  return `${valor > 0 ? '+' : ''}${valor} min`;
+}
+
 function hace(iso: string | null): string {
   if (!iso) return 'Sin datos';
   const minutos = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
@@ -195,7 +200,13 @@ export default function EstadoPage() {
                         <th scope="col">Piso</th>
                         <th scope="col">Contador</th>
                         <th scope="col">Última lectura</th>
-                        <th scope="col" className="text-center">Reloj</th>
+                        <th
+                          scope="col"
+                          className="text-center"
+                          title="Diferencia entre la hora de recepción (Madrid) y el reloj del contador. Positivo = contador atrasado."
+                        >
+                          Reloj
+                        </th>
                         <th scope="col">Estado</th>
                       </tr>
                     </thead>
@@ -208,7 +219,7 @@ export default function EstadoPage() {
                           </td>
                           <td>{fechaLocal(c.ultimaLectura)}</td>
                           <td className="text-center">
-                            {c.desfaseRelojMin === null ? '—' : `${c.desfaseRelojMin} min`}
+                            {formatoMinutos(c.desfaseRelojMin)}
                           </td>
                           <td>
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -228,6 +239,9 @@ export default function EstadoPage() {
                       ))}
                     </tbody>
                   </table>
+                  <p className="mt-3 text-[11px] text-cocoa/40">
+                    Reloj: diferencia con la hora local de Madrid. Positivo = contador atrasado; negativo = adelantado.
+                  </p>
                 </div>
               )}
             </div>
