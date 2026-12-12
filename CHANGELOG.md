@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.25.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.24.1...v1.25.0) (2026-12-12)
+
+
+### Features
+
+* **web:** mostrar la hora del contador y colorear el desfase ([#263](https://github.com/EdificioElite/elite-dashboard/issues/263)) ([9509e14](https://github.com/EdificioElite/elite-dashboard/commit/9509e148ccb66ad5bcff2b995a0c48d411bbc36a))
+
 ## [1.24.1](https://github.com/EdificioElite/elite-dashboard/compare/v1.24.0...v1.24.1) (2026-12-12)
 
 
