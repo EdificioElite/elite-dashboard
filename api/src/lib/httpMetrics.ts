@@ -1,8 +1,14 @@
 import promBundle from 'express-prom-bundle';
 import { clientFromRequest } from './metrics';
 
+// prom-client registra las métricas en un registro global: crear el middleware
+// dos veces en el mismo proceso lanza "metric already registered". Se cachea
+// para que createApp() se pueda usar varias veces (tests, arranque, etc.).
+let httpMetrics: ReturnType<typeof promBundle> | null = null;
+
 export function createHttpMetrics() {
-  return promBundle({
+  if (httpMetrics) return httpMetrics;
+  httpMetrics = promBundle({
     includeMethod: true,
     includePath: true,
     includeStatusCode: true,
@@ -27,4 +33,5 @@ export function createHttpMetrics() {
     },
     autoregister: true,
   });
+  return httpMetrics;
 }
