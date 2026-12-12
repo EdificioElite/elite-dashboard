@@ -11,6 +11,7 @@ import adminRoutes from './routes/admin';
 import adminAerotermiaRoutes from './routes/adminAerotermia';
 import juntasRoutes from './routes/juntas';
 import contadoresRoutes from './routes/contadores';
+import estadoRoutes from './routes/estado';
 import docsRoutes from './routes/docs';
 import testRoutes from './routes/test';
 
@@ -44,6 +45,7 @@ export function createApp() {
   app.use('/api', adminAerotermiaRoutes);
   app.use('/api', juntasRoutes);
   app.use('/api', contadoresRoutes);
+  app.use('/api', estadoRoutes);
   app.use('/api', docsRoutes);
   if (config.mockEmail) {
     app.use('/api', testRoutes);

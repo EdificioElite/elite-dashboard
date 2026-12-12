@@ -8,6 +8,7 @@ import DashboardPage from './pages/DashboardPage';
 import VecinosPage from './pages/VecinosPage';
 import UsuariosPage from './pages/UsuariosPage';
 import AdminAerotermiaPage from './pages/AdminAerotermiaPage';
+import EstadoPage from './pages/EstadoPage';
 import JuntasGeneralesPage from './pages/JuntasGeneralesPage';
 import ContactosPage from './pages/ContactosPage';
 import RegistroPage from './pages/RegistroPage';
@@ -111,6 +112,7 @@ export default function App() {
           <Route path="/admin/vecinos" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><VecinosPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/usuarios" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><UsuariosPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/aerotermia" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><AdminAerotermiaPage /></AuthLayout></ProtectedRoute>} />
+          <Route path="/admin/estado" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><EstadoPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/vecino/:piso" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><RedirectVecino /></ProtectedRoute>} />
           <Route path="/docs" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><DocsPage /></ProtectedRoute>} />
           <Route path="/" element={<Navigate to="/inicio" replace />} />

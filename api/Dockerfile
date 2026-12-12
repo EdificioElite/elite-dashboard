@@ -7,6 +7,8 @@ COPY src/ ./src/
 RUN npm run build
 
 FROM node:24-alpine
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
 WORKDIR /app
 RUN apk add --no-cache curl
 COPY --from=builder /app/package*.json ./

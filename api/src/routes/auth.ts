@@ -8,6 +8,7 @@ import { logger } from '../lib/logger';
 import { createEmailToken, verifyEmailToken, markTokenUsed, hashToken } from '../lib/tokens';
 import { sendResetEmail } from '../lib/email';
 import { createRefreshToken, rotateRefreshToken, revokeRefreshToken } from '../lib/refreshTokens';
+import { config } from '../config';
 import {
   clientFromRequest,
   loginsTotal,
@@ -375,7 +376,7 @@ router.post('/auth/reset-password', rateLimit(10, 15 * 60 * 1000), async (req: R
 
 router.get('/health', (_req: Request, res: Response) => {
   try {
-    res.json({ status: 'ok' });
+    res.json({ status: 'ok', version: config.appVersion });
   } catch (err) {
     logger.error(err, 'Health check error');
     res.status(500).json({ error: 'Error interno del servidor' });

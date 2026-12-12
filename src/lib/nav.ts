@@ -9,6 +9,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: 'Vecinos', path: '/admin/vecinos' },
   { label: 'Usuarios', path: '/admin/usuarios' },
   { label: 'Aerotermia', path: '/admin/aerotermia' },
+  { label: 'Estado', path: '/admin/estado' },
   { label: 'Documentación', path: '/docs', external: true },
 ];
 
