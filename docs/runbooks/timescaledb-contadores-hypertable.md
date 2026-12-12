@@ -6,9 +6,9 @@
 > Ejecutar como superusuario (o rol propietario de n8n) en la BD `aerotermia`.
 >
 > Estado en la instantánea del 2026-12-12: la hypertable tiene 73 chunks (71
-> comprimidos y 2 actuales). No constan trabajos de compresión ni de retención
-> en `_timescaledb_config.bgw_job`; si no aparecen, la parte de políticas sigue
-> pendiente de confirmar en producción.
+> comprimidos y 2 actuales). Las políticas de compresión (a partir de 7 días,
+> cada 12 h) y retención (5 años, diaria) están en
+> `_timescaledb_config.bgw_job`, con propietario `n8nuser`.
 
 ## 0. Pre-checks
 
