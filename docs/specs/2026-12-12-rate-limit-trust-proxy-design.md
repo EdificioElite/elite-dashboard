@@ -73,6 +73,10 @@ NPM/Cloudflare (duplica lógica y no cubre los contadores por endpoint).
 
 - Si se añade o quita un proxy, el número 2 queda mal. El test y el comentario
   lo hacen visible; hay que revisarlo al cambiar la topología.
-- Un cliente de la LAN que llame directo al puerto 3003 podría falsear el
-  `X-Forwarded-For` para esquivar su propio límite; no afecta a los vecinos ni
-  a la autenticación.
+- Cualquier cliente que llegue **sin pasar por Cloudflare** (directo al puerto
+  3003 o a NPM por 443 desde la LAN) puede falsear el `X-Forwarded-For`. Con
+  `trust proxy 2` eso le permite esquivar su propio límite de login y, además,
+  imputar fallos a la clave de otro vecino (un 429 dirigido). Los clientes que
+  entran por Cloudflare no pueden falsearlo. Mitigación recomendada: limitar
+  `3003` al datalogger y NPM `443` al túnel en el firewall. Si se quiere cerrar
+  por código, usar una lista de proxies de confianza en vez del número.

@@ -53,7 +53,7 @@ Todo endpoint nuevo (y todo evento de negocio relevante) debe ser observable:
 - Convención: prefijo `dashboard_`, counters con sufijo `_total`, labels en minúsculas y de **baja cardinalidad** (solo valores acotados). **Nunca** usar `email`, `piso` ni `ip` como label (eso va en los logs).
 - Cada handler que representa un evento (login, registro, reset, invitación, CRUD de admin, descarga de PDF...) incrementa su counter con `outcome`/`reason`/`action` según corresponda.
 - Las lecturas puras (GET de listados) ya quedan cubiertas por las métricas HTTP de `express-prom-bundle` (`http_request_duration_seconds` con labels `method`/`path`/`status_code`); no duplicar counters para ellas.
-- El endpoint `/metrics` está habilitado con `autoregister: true` en `api/src/index.ts`. No desactivarlo (Alloy lo scrapea).
+- El endpoint `/metrics` está habilitado con `autoregister: true` en `api/src/lib/httpMetrics.ts` (lo monta `api/src/app.ts`). No desactivarlo (Alloy lo scrapea).
 
 ### Logging
 

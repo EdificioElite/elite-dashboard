@@ -19,7 +19,9 @@ export function createApp() {
 
   // Cloudflare/cloudflared y NPM son dos proxies: el XFF que llega es
   // "<IP real>, <peer de NPM>". Con 2 saltos req.ip es la IP del vecino.
-  // Si cambia la topología, hay que ajustar este número.
+  // Un salto de menos da por bueno un XFF del cliente; uno de más devuelve la
+  // IP del proxy y vuelve a compartir el límite. Si cambia la topología, hay
+  // que ajustar este número.
   app.set('trust proxy', 2);
 
   app.use(pinoHttp({
