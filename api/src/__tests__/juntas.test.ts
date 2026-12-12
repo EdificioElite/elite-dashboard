@@ -285,7 +285,9 @@ describe('Juntas routes', () => {
     });
 
     it('deletes junta and file from Drive', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [{ drive_file_id: 'drive-file-123' }] });
+      mockQuery.mockResolvedValueOnce({
+        rows: [{ drive_file_id: 'drive-file-123', tipo: 'vecinal_ordinaria', fecha: '2026-12-01', file_name: 'JVO-2026-12-01.pdf' }],
+      });
       mockQuery.mockResolvedValueOnce({ rows: [] });
       const app = createApp();
       const res = await request(app)
@@ -293,6 +295,10 @@ describe('Juntas routes', () => {
         .set('Authorization', `Bearer ${adminToken()}`);
       expect(res.status).toBe(200);
       expect(mockDeleteFile).toHaveBeenCalledWith('drive-file-123');
+      expect(mockQuery).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO auditoria'),
+        expect.arrayContaining(['junta.borrar', 'junta', '1']),
+      );
       expect(res.body.message).toBe('Junta eliminada correctamente');
     });
 

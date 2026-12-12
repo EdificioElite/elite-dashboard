@@ -6,6 +6,7 @@ import { requireAdmin } from '../middleware/roles';
 import { logger } from '../lib/logger';
 import { uploadPDF, getPDFStream, deleteFile, renameFile } from '../lib/googleDrive';
 import { clientFromRequest, juntasDescargasTotal, juntasTotal } from '../lib/metrics';
+import { registrarAuditoria, diffCampos } from '../lib/auditoria';
 
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46]; // %PDF
 
@@ -163,6 +164,18 @@ router.post('/admin/juntas', authMiddleware, requireAdmin, (req, res) => {
       );
 
       juntasTotal.inc({ client: clientFromRequest(req), action: 'create', outcome: 'success' });
+      await registrarAuditoria(req, {
+        action: 'junta.crear',
+        entityType: 'junta',
+        entityId: result.rows[0].id,
+        details: {
+          after: {
+            tipo: result.rows[0].tipo,
+            fecha: result.rows[0].fecha,
+            file_name: result.rows[0].file_name,
+          },
+        },
+      });
       res.status(201).json(result.rows[0]);
     } catch (err: any) {
       juntasTotal.inc({ client: clientFromRequest(req), action: 'create', outcome: 'failure' });
@@ -181,7 +194,10 @@ router.put('/admin/juntas/:id', authMiddleware, requireAdmin, (req, res) => {
   handleUpload(req, res, async () => {
     try {
       const { id } = req.params;
-      const existing = await query('SELECT * FROM juntas WHERE id = $1', [id]);
+      const existing = await query(
+        'SELECT id, tipo, fecha::text AS fecha, drive_file_id, file_name FROM juntas WHERE id = $1',
+        [id]
+      );
       if (existing.rows.length === 0) {
         juntasTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'failure' });
         res.status(404).json({ error: 'Junta no encontrada' });
@@ -231,6 +247,12 @@ router.put('/admin/juntas/:id', authMiddleware, requireAdmin, (req, res) => {
       }
 
       juntasTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'success' });
+      await registrarAuditoria(req, {
+        action: 'junta.actualizar',
+        entityType: 'junta',
+        entityId: String(id),
+        details: diffCampos(current, result.rows[0], ['tipo', 'fecha', 'file_name']),
+      });
       res.json(result.rows[0]);
     } catch (err) {
       juntasTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'failure' });
@@ -243,7 +265,10 @@ router.put('/admin/juntas/:id', authMiddleware, requireAdmin, (req, res) => {
 router.delete('/admin/juntas/:id', authMiddleware, requireAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const result = await query('SELECT drive_file_id FROM juntas WHERE id = $1', [id]);
+    const result = await query(
+      'SELECT drive_file_id, tipo, fecha::text AS fecha, file_name FROM juntas WHERE id = $1',
+      [id]
+    );
     if (result.rows.length === 0) {
       juntasTotal.inc({ client: clientFromRequest(req), action: 'delete', outcome: 'failure' });
       res.status(404).json({ error: 'Junta no encontrada' });
@@ -257,6 +282,18 @@ router.delete('/admin/juntas/:id', authMiddleware, requireAdmin, async (req: Req
 
     await query('DELETE FROM juntas WHERE id = $1', [id]);
     juntasTotal.inc({ client: clientFromRequest(req), action: 'delete', outcome: 'success' });
+    await registrarAuditoria(req, {
+      action: 'junta.borrar',
+      entityType: 'junta',
+      entityId: String(id),
+      details: {
+        before: {
+          tipo: junta.tipo,
+          fecha: junta.fecha,
+          file_name: junta.file_name,
+        },
+      },
+    });
     res.json({ message: 'Junta eliminada correctamente' });
   } catch (err) {
     juntasTotal.inc({ client: clientFromRequest(req), action: 'delete', outcome: 'failure' });
