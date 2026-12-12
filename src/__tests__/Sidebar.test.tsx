@@ -30,6 +30,7 @@ describe('Sidebar', () => {
     expect(getByText('Vecinos')).toBeInTheDocument();
     expect(getByText('Usuarios')).toBeInTheDocument();
     expect(getByText('Estado')).toBeInTheDocument();
+    expect(getByText('Auditoría')).toBeInTheDocument();
     expect(getAllByText('Aerotermia')).toHaveLength(2);
     expect(getByText('Inicio')).toBeInTheDocument();
     expect(getByText('Juntas')).toBeInTheDocument();
