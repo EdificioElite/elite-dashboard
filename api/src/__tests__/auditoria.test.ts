@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import request from 'supertest';
+import express from 'express';
 import { registrarAuditoria, diffCampos } from '../lib/auditoria';
+import auditoriaRoutes from '../routes/auditoria';
+import { signToken } from '../lib/jwt';
 
 vi.mock('../db', () => ({ query: vi.fn(), pool: {} }));
 vi.mock('../lib/logger', () => ({
@@ -90,5 +94,90 @@ describe('diffCampos', () => {
       after: {},
       changed: [],
     });
+  });
+});
+
+function apiApp() {
+  const a = express();
+  a.use(express.json());
+  a.use('/api', auditoriaRoutes);
+  return a;
+}
+
+const adminToken = () => signToken({ userId: 1, vecinoPiso: '1A', email: 'admin@elite.com', role: 'admin' });
+const directivaToken = () => signToken({ userId: 2, vecinoPiso: '2A', email: 'directiva@elite.com', role: 'directiva' });
+const usuarioToken = () => signToken({ userId: 3, vecinoPiso: '3A', email: 'usuario@elite.com', role: 'usuario' });
+
+describe('GET /api/admin/auditoria', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('rechaza sin token y con rol usuario', async () => {
+    expect((await request(apiApp()).get('/api/admin/auditoria')).status).toBe(401);
+    expect(
+      (await request(apiApp()).get('/api/admin/auditoria').set('Authorization', `Bearer ${usuarioToken()}`)).status,
+    ).toBe(403);
+  });
+
+  it('devuelve la página y aplica los filtros', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ total: 1 }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 1,
+          created_at: '2026-12-13T00:30:00.000Z',
+          actor_user_id: 1,
+          actor_email: 'admin@elite.com',
+          actor_role: 'admin',
+          action: 'usuario.actualizar',
+          entity_type: 'usuario',
+          entity_id: '2',
+          details: { changed: ['role'] },
+          ip: '192.168.20.10',
+        }],
+      });
+
+    const res = await request(apiApp())
+      .get('/api/admin/auditoria?limit=10&offset=10&action=usuario.actualizar&entity_type=usuario&actor=admin&desde=2026-12-01T00:00:00Z&hasta=2026-12-13T00:00:00Z')
+      .set('Authorization', `Bearer ${adminToken()}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(1);
+    expect(res.body.entries).toHaveLength(1);
+    expect(res.body.entries[0].action).toBe('usuario.actualizar');
+    expect(mockQuery.mock.calls[0][0]).toContain('WHERE');
+    expect(mockQuery.mock.calls[0][1]).toEqual([
+      'usuario.actualizar',
+      'usuario',
+      '%admin%',
+      '2026-12-01T00:00:00.000Z',
+      '2026-12-13T00:00:00.000Z',
+    ]);
+  });
+
+  it('permite el rol directiva', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ total: 0 }] })
+      .mockResolvedValueOnce({ rows: [] });
+    const res = await request(apiApp())
+      .get('/api/admin/auditoria')
+      .set('Authorization', `Bearer ${directivaToken()}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ total: 0, limit: 50, offset: 0, entries: [] });
+  });
+
+  it('rechaza fechas inválidas, límites y offsets fuera de rango', async () => {
+    const casos = [
+      '/api/admin/auditoria?desde=no-es-fecha',
+      '/api/admin/auditoria?hasta=no-es-fecha',
+      '/api/admin/auditoria?limit=0',
+      '/api/admin/auditoria?limit=201',
+      '/api/admin/auditoria?offset=-1',
+      '/api/admin/auditoria?entity_type=otro',
+    ];
+    for (const ruta of casos) {
+      const res = await request(apiApp()).get(ruta).set('Authorization', `Bearer ${adminToken()}`);
+      expect(res.status).toBe(400);
+    }
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 });
