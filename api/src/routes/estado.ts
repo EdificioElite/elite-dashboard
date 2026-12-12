@@ -17,6 +17,7 @@ interface FilaEstado {
   serial_number: string;
   created: Date | string | null;
   desfase_min: string | number | null;
+  reloj_contador: string | null;
   energy_wh_inst_value_0_0_0: string | number | null;
   energy_manufacturer_specific_02_wh_inst_value_0_0_0: string | number | null;
   volume_m3_inst_value_0_0_0: string | number | null;
@@ -29,6 +30,7 @@ interface EstadoContador {
   serial_number: string;
   ultimaLectura: string | null;
   desfaseRelojMin: number | null;
+  relojContador: string | null;
   estados: Estado[];
   resets: Array<{ campo: CampoReset }>;
 }
@@ -57,6 +59,7 @@ router.get(
         SELECT v.piso, v.device_identification, v.serial_number,
                c.created,
                EXTRACT(EPOCH FROM ((c.created AT TIME ZONE 'Europe/Madrid') - c.datetime_inst_value_0_0_0)) / 60 AS desfase_min,
+               to_char(c.datetime_inst_value_0_0_0, 'YYYY-MM-DD"T"HH24:MI:SS') AS reloj_contador,
                c.energy_wh_inst_value_0_0_0,
                c.energy_manufacturer_specific_02_wh_inst_value_0_0_0,
                c.volume_m3_inst_value_0_0_0,
@@ -134,6 +137,7 @@ router.get(
           serial_number: base.serial_number,
           ultimaLectura: ultimaFecha ? ultimaFecha.toISOString() : null,
           desfaseRelojMin,
+          relojContador: ultima?.reloj_contador ?? null,
           estados,
           resets,
         });
