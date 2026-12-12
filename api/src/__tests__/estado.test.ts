@@ -67,7 +67,7 @@ describe('GET /api/admin/estado', () => {
     expect(res.body.contadores[res.body.contadores.length - 1].piso).toBe('1D');
     expect(res.body.version).toBe('dev');
     expect(res.body.umbrales).toEqual({ faltanteMin: 15, desactualizadoMin: 120, paradaMin: 30 });
-    expect(String(mockQuery.mock.calls[1][0])).toContain("AT TIME ZONE 'UTC'");
+    expect(String(mockQuery.mock.calls[1][0])).toContain("AT TIME ZONE 'Europe/Madrid'");
   });
 
   it('usa los minutos crudos antes de redondear el desfase de reloj', async () => {

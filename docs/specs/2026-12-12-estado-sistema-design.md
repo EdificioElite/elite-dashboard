@@ -99,8 +99,9 @@ Reglas:
 - `faltante` = un vecino con `device_identification` no nulo que no tiene
   lectura, o cuya última lectura es anterior a `ultimaIngesta - faltanteMin`
   (15 min por defecto; el datalogger envía cada 5 min).
-- `desactualizado` = `created - datetime_inst_value_0_0_0 >= desactualizadoMin`
-  (reutiliza `CONTADORES_STALE_MINUTES`, 120 min por defecto).
+- `desactualizado` = `(created convertido a Europe/Madrid) − datetime_inst_value_0_0_0 >= desactualizadoMin`
+  (reutiliza `CONTADORES_STALE_MINUTES`, 120 min por defecto). `created` es UTC;
+  el reloj del contador va en hora local de Madrid.
 - `reset` = cualquier descenso en los cuatro acumulados que ya vigila la
   ingesta (calor, frío, volumen del circuito y ACS), calculado con
   `detectarResets` sobre las dos últimas lecturas.
@@ -258,9 +259,10 @@ No se introduce un tema nuevo.
   cambia allí, hay que cambiarlo aquí.
 - **Coste.** Dos consultas por petición y ~32 búsquedas por índice; el refresco
   es de 60 s por pestaña abierta.
-- **Zona horaria.** La API devuelve ISO; la página muestra la hora local. El
-  desfase de reloj se calcula en minutos con `created` y el reloj del contador,
-  igual que la ingesta.
+- **Zona horaria.** La API devuelve ISO; la página muestra la hora local.
+  `created` es UTC y el reloj del contador va en Europe/Madrid: se comparan
+  ambos en hora de Madrid (con DST) y el desfase se muestra firmado. Positivo =
+  contador atrasado; negativo = adelantado.
 
 ## Lo que queda al implementador
 

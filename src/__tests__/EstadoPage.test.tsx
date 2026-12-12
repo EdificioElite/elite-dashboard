@@ -31,6 +31,8 @@ describe('EstadoPage', () => {
     expect(screen.getByText('1A')).toBeInTheDocument();
     expect(screen.getByText('Reset')).toBeInTheDocument();
     expect(screen.getByText('Faltante')).toBeInTheDocument();
+    expect(screen.getByText('+2 min')).toBeInTheDocument();
+    expect(screen.getByText(/hora local de Madrid/i)).toBeInTheDocument();
   });
 
   it('muestra el aviso si la ingesta está parada', async () => {
