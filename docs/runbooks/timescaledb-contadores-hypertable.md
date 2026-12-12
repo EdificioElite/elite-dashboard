@@ -1,8 +1,14 @@
 # Runbook: convertir `contadores` a hypertable (compresión + retención)
 
-> Operación manual sobre la tabla `contadores` (propiedad de n8n, solo lectura
-> para el dashboard). No se modifica código del dashboard ni de n8n.
+> Operación manual sobre la tabla `contadores` (propiedad de n8n; el dashboard
+> la lee y escribe con la ingesta del datalogger). No se modifica código del
+> dashboard ni de n8n.
 > Ejecutar como superusuario (o rol propietario de n8n) en la BD `aerotermia`.
+>
+> Estado en la instantánea del 2026-12-12: la hypertable tiene 73 chunks (71
+> comprimidos y 2 actuales). No constan trabajos de compresión ni de retención
+> en `_timescaledb_config.bgw_job`; si no aparecen, la parte de políticas sigue
+> pendiente de confirmar en producción.
 
 ## 0. Pre-checks
 
@@ -23,7 +29,7 @@ pg_dump -h 192.168.20.50 -p 5432 -U n8nuser -d aerotermia \
 
 Verificar restauración en una BD de prueba (`aerotermia_restore_check`) y
 `SELECT count(*)` coherente. Rehacerlo inmediatamente antes del paso 3, porque
-n8n sigue escribiendo (~8 filas/min).
+la ingesta del dashboard sigue escribiendo (~8 filas/min).
 
 ## 2. Probar en `aerotermia-dev`
 
@@ -35,8 +41,8 @@ Ejecutar el script en la BD de dev para validar el flujo:
 Ejecutar `docs/runbooks/timescaledb-contadores-hypertable.sql` en `aerotermia`.
 
 > El `create_hypertable` reescribe ~2,8 GB y toma lock de escritura unos
-> minutos. n8n envía cada ~5 min y reenvía los últimos 15 min, así que las
-> lecturas bloqueadas se recuperan en el siguiente envío.
+> minutos. El CMe3100 envía cada ~5 min a la API y reenvía los últimos 15 min,
+> así que las lecturas bloqueadas se recuperan en el siguiente envío.
 
 ## 4. Verificación
 

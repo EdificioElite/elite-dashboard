@@ -104,7 +104,7 @@ Ejemplos del CSV real:
 ### Campos con significado especial
 
 - **`created`** — timestamp de la lectura según el **datalogger**. El CMe3100 puede
-  configurar un offset UTC, pero n8n lo trataba como hora UTC directamente (ver §3).
+  configurar un offset UTC, pero la API lo trata como hora UTC directamente (ver §3).
 - **`value-data-count`** — telegrama M-Bus del que se extrajo el valor (0, 1, …).
 - **`access-number`** — incrementa en cada petición; útil para detectar si otro
   master M-Bus lee el contador.
@@ -181,12 +181,13 @@ significado exacto está en la Technical Description de Kamstrup Multical 403.
 
 ---
 
-## 3. Transformaciones aplicadas por n8n (a replicar)
+## 3. Transformaciones aplicadas por el ingest del dashboard
 
-El workflow `Lectura Contadores` de n8n transformaba el CSV antes de insertar en
-`contadores`. Estas reglas se deben replicar exactamente para mantener la paridad:
+El ingest del dashboard (`api/src/lib/contadoresIngest.ts`) transforma el CSV
+antes de insertar en `contadores`. Las reglas son las mismas que aplicaba el
+antiguo workflow `Lectura Contadores` de n8n:
 
-| Campo | Transformación n8n |
+| Campo | Transformación del ingest |
 |---|---|
 | `created` | `new Date(created.replace(' ','T') + 'Z').toISOString()` — trata la hora del datalogger como **UTC** (quirk: no aplica el offset real Europe/Madrid). |
 | `volume_m3_*` | `Number(valor.replace(',','.')) / 10` (coma→punto, dividir entre 10). |
@@ -195,18 +196,19 @@ El workflow `Lectura Contadores` de n8n transformaba el CSV antes de insertar en
 | `energy_manufacturer_specific_02_wh_inst_value_0_0_0` | `Number(valor)`. |
 | resto | string crudo (Postgres castea al tipo de columna). |
 
-Campos del CSV que n8n **no inserta**: `power,W,max-value,0,0,0` y
-`volume-flow,m3/h,max-value,0,0,0`.
+El ingest actual **sí inserta** `power_w_max_value_0_0_1` y
+`volume_flow_m3h_max_value_0_0_1`; el antiguo workflow de n8n no lo hacía.
 
 ---
 
 ## 4. Implicaciones para la integración
 
 - **Encoding:** decodificar el body como **latin1** (ISO-8859-1).
-- **Idempotencia:** upsert por `(serial_number, device_identification, created)`
+- **Idempotencia:** upsert por `(device_identification, serial_number, created)`
   porque el CMe3100 reenvía los últimos minutos.
-- **`created` como UTC:** replicar el quirk de n8n para que los `created` coincidan
-  con los ya existentes (evita duplicados en el upsert).
+- **`created` como UTC:** la API lo trata como UTC, igual que el antiguo workflow
+  de n8n, para que los `created` coincidan con los ya existentes (evita
+  duplicados en el upsert).
 - **Detección de integridad:**
   - *Faltante*: contador esperado (`vecinos`) que no aparece en el CSV.
   - *Desactualizado*: `created - datetime > umbral` (reloj del contador congelado).

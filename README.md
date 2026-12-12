@@ -11,14 +11,14 @@ Vecino -> Frontend React (Vercel) -> Cloudflare Tunnel -> API Express (docker-co
 - **Frontend:** React + Vite + TypeScript + Tailwind + Recharts, desplegado en Vercel
 - **Backend:** Express + TypeScript, dockerizado dentro del docker-compose del NUC
 - **Auth:** JWT access token (1h) + refresh token (30d, sesión deslizante)
-- **Datos:** Solo lectura de las tablas `consumos` y `facturas` del PostgreSQL existente (n8n escribe)
+- **Datos:** PostgreSQL compartido con n8n. El dashboard lee `vecinos`, `contadores`, `facturas` y `facturaelectrica`; escribe `usuarios`, `vecinos` y `contadores` (ingesta del datalogger), y gestiona sus tablas propias (`email_tokens`, `juntas` y `refresh_tokens`). `consumos` y `emailsprocesadosn8n` son tablas internas de n8n que el dashboard no consulta.
 
 ## Desarrollo local
 
 ### Requisitos
 
 - Node.js 22+
-- PostgreSQL con las tablas existentes de n8n (`vecinos`, `contadores`, `consumos`, `facturas`)
+- PostgreSQL con las tablas compartidas (`vecinos`, `contadores`, `facturas`, `facturaelectrica`) y las tablas propias del dashboard
 - Alternativa: usar `docker compose -f docker-compose.e2e.yml up -d` para un entorno completo (postgres + api + frontend)
 
 ### Backend
@@ -27,7 +27,7 @@ Vecino -> Frontend React (Vercel) -> Cloudflare Tunnel -> API Express (docker-co
 cd api
 cp .env.example .env  # editar con tus credenciales
 npm install
-npm run migrate        # crear tabla usuarios
+npm run migrate        # crear las tablas propias del dashboard
 npm run dev            # arranca en :3001
 ```
 

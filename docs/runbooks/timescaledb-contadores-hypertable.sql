@@ -1,5 +1,6 @@
--- Convierte `contadores` (tabla de n8n) en hypertable de TimescaleDB,
--- habilita compresión lossless y define políticas de compresión y retención.
+-- Convierte `contadores` (tabla de n8n, compartida con la ingesta del dashboard)
+-- en hypertable de TimescaleDB, habilita compresión lossless y define políticas
+-- de compresión y retención.
 -- Idempotente: se puede re-ejecutar sin duplicar políticas.
 --
 -- Ejecutar como superusuario (o rol propietario de n8n) en la BD `aerotermia`.

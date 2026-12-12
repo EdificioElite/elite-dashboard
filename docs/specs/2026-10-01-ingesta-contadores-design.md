@@ -1,5 +1,9 @@
 # Ingesta de contadores en el dashboard (equivalente al workflow n8n "Lectura Contadores")
 
+> **Nota (2026-12-12):** documento histórico; la ingesta ya está implementada y
+> la migración 012 aplicada. El estado vigente está en
+> [`docs/datalogger-contadores.md`](../datalogger-contadores.md).
+
 > Referencia del formato del CSV y de los equipos: [docs/datalogger-contadores.md](../datalogger-contadores.md).
 
 ## Objetivo
