@@ -1,0 +1,47 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { apiFetch } from '../api/client';
+import EstadoPage from '../pages/EstadoPage';
+
+vi.mock('../api/client', () => ({ apiFetch: vi.fn() }));
+
+const foto = (over: any = {}) => ({
+  generadoEn: new Date().toISOString(),
+  version: '1.24.0',
+  ultimaIngesta: new Date().toISOString(),
+  ingestaParada: false,
+  umbrales: { faltanteMin: 15, desactualizadoMin: 120, paradaMin: 30 },
+  resumen: { esperados: 2, conLectura: 1, faltantes: 1, desactualizados: 0, resets: 1 },
+  contadores: [
+    { piso: '1A', device_identification: 'A', serial_number: '1', ultimaLectura: new Date().toISOString(), desfaseRelojMin: 2, estados: ['reset'], resets: [{ campo: 'calor' }] },
+    { piso: '1B', device_identification: 'B', serial_number: '2', ultimaLectura: null, desfaseRelojMin: null, estados: ['faltante'], resets: [] },
+  ],
+  ...over,
+});
+
+describe('EstadoPage', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('pinta resumen, tabla y chips', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(foto());
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole('heading', { name: /estado del sistema/i })).toBeInTheDocument());
+    expect(screen.getByText('Con lectura reciente')).toBeInTheDocument();
+    expect(screen.getByText('1A')).toBeInTheDocument();
+    expect(screen.getByText('Reset')).toBeInTheDocument();
+    expect(screen.getByText('Faltante')).toBeInTheDocument();
+  });
+
+  it('muestra el aviso si la ingesta está parada', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(foto({ ingestaParada: true }));
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText(/ingesta parada/i)).toBeInTheDocument());
+  });
+
+  it('muestra el estado vacío', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(foto({ resumen: { esperados: 0, conLectura: 0, faltantes: 0, desactualizados: 0, resets: 0 }, contadores: [] }));
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText(/no hay contadores esperados/i)).toBeInTheDocument());
+  });
+});

@@ -1,0 +1,239 @@
+import { useCallback, useEffect, useState } from 'react';
+import { apiFetch } from '../api/client';
+import Icon from '../components/Icon';
+
+type Estado = 'faltante' | 'desactualizado' | 'reset';
+type CampoReset = 'calor' | 'frio' | 'volumen' | 'acs';
+
+interface EstadoContador {
+  piso: string;
+  device_identification: string;
+  serial_number: string;
+  ultimaLectura: string | null;
+  desfaseRelojMin: number | null;
+  estados: Estado[];
+  resets: Array<{ campo: CampoReset }>;
+}
+
+interface EstadoResponse {
+  generadoEn: string;
+  version: string;
+  ultimaIngesta: string | null;
+  ingestaParada: boolean;
+  umbrales: { faltanteMin: number; desactualizadoMin: number; paradaMin: number };
+  resumen: {
+    esperados: number;
+    conLectura: number;
+    faltantes: number;
+    desactualizados: number;
+    resets: number;
+  };
+  contadores: EstadoContador[];
+}
+
+const ETIQUETA_ESTADO: Record<Estado, string> = {
+  faltante: 'Faltante',
+  desactualizado: 'Desactualizado',
+  reset: 'Reset',
+};
+
+const ETIQUETA_CAMPO: Record<CampoReset, string> = {
+  calor: 'Calor',
+  frio: 'Frío',
+  volumen: 'Volumen',
+  acs: 'ACS',
+};
+
+function fechaLocal(iso: string | null): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('es-ES', {
+    timeZone: 'Europe/Madrid',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function hace(iso: string | null): string {
+  if (!iso) return 'Sin datos';
+  const minutos = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
+  if (minutos < 1) return 'Ahora mismo';
+  if (minutos < 60) return `Hace ${minutos} min`;
+  const horas = Math.floor(minutos / 60);
+  if (horas < 24) return `Hace ${horas} h`;
+  return `Hace ${Math.floor(horas / 24)} días`;
+}
+
+function Tarjeta({ label, value, icon, color }: { label: string; value: string | number; icon: string; color: string }) {
+  return (
+    <div className="glass p-[20px] glass-hover">
+      <div className="flex items-center gap-2.5 mb-2">
+        <div className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0" style={{ background: color }}>
+          <Icon name={icon} size={12} className="text-cream" />
+        </div>
+        <span className="text-[11px] font-medium uppercase tracking-wider text-cocoa/40">{label}</span>
+      </div>
+      <span className="font-display text-[28px] font-medium leading-none text-cocoa" style={{ letterSpacing: '-0.02em' }}>{value}</span>
+    </div>
+  );
+}
+
+function ChipEstado({ estado }: { estado: Estado }) {
+  const color = estado === 'faltante' ? 'var(--accent-2)' : estado === 'desactualizado' ? 'var(--accent)' : '#b45309';
+  return (
+    <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream" style={{ background: color }}>
+      {ETIQUETA_ESTADO[estado]}
+    </span>
+  );
+}
+
+export default function EstadoPage() {
+  const [foto, setFoto] = useState<EstadoResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refrescando, setRefrescando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const cargar = useCallback(async () => {
+    setRefrescando(true);
+    try {
+      const data = await apiFetch<EstadoResponse>('/admin/estado');
+      setFoto(data);
+      setError(null);
+    } catch (err: any) {
+      setError(err?.message || 'No se pudo cargar el estado del sistema');
+    } finally {
+      setLoading(false);
+      setRefrescando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    cargar();
+    const intervalo = setInterval(cargar, 60_000);
+    return () => clearInterval(intervalo);
+  }, [cargar]);
+
+  if (loading) {
+    return (
+      <main className="max-w-[1180px] mx-auto px-6 flex items-center justify-center min-h-[60vh]">
+        <div className="text-cocoa/40 text-sm">Cargando...</div>
+      </main>
+    );
+  }
+
+  return (
+    <div className="page-in">
+      <main className="max-w-[1180px] mx-auto px-6 flex flex-col gap-[22px] pb-10">
+        <div className="pt-2 flex items-start justify-between flex-wrap gap-4">
+          <div>
+            <p className="eyebrow">Panel de administración</p>
+            <h1 className="font-display text-[40px] font-medium text-cocoa mt-1" style={{ letterSpacing: '-0.02em' }}>Estado del sistema</h1>
+            <p className="text-sm text-cocoa/60 mt-1.5 max-w-xl">
+              Última ingesta, salud de los contadores y versión de la API.
+              {foto && <span className="ml-1 text-cocoa/40">Actualizado {hace(foto.generadoEn).toLowerCase()}.</span>}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <a href="https://grafana.edificioelite.com/d/dashboard-api-observabilidad" target="_blank" rel="noopener" className="btn">
+              <Icon name="activity" size={14} />
+              Abrir Grafana
+            </a>
+            <button onClick={cargar} disabled={refrescando} className="btn btn-primary">
+              <Icon name="clock" size={14} />
+              {refrescando ? 'Actualizando...' : 'Actualizar'}
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div className="glass p-[18px] text-sm text-cocoa/70" role="alert">
+            {error}
+          </div>
+        )}
+
+        {foto && (
+          <>
+            {foto.ingestaParada && (
+              <div className="glass p-[18px] flex items-start gap-3" style={{ borderLeft: '4px solid var(--accent-2)' }} role="status">
+                <Icon name="alertTriangle" size={18} className="text-accent-2 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-cocoa">Ingesta parada</p>
+                  <p className="text-sm text-cocoa/60">
+                    La última lectura es de {fechaLocal(foto.ultimaIngesta)}. El umbral es de {foto.umbrales.paradaMin} minutos.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-[16px]">
+              <Tarjeta label="Última ingesta" value={hace(foto.ultimaIngesta)} icon="clock" color="var(--accent-2)" />
+              <Tarjeta label="Con lectura reciente" value={`${foto.resumen.conLectura}/${foto.resumen.esperados}`} icon="check" color="var(--sage)" />
+              <Tarjeta label="Faltantes" value={foto.resumen.faltantes} icon="alertTriangle" color="var(--accent-2)" />
+              <Tarjeta label="Desactualizados" value={foto.resumen.desactualizados} icon="clock" color="var(--accent)" />
+              <Tarjeta label="Resets" value={foto.resumen.resets} icon="activity" color="#b45309" />
+            </div>
+
+            <div className="glass p-[26px]">
+              <div className="flex items-center gap-3 mb-5">
+                <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--accent-2)' }}>
+                  <Icon name="activity" size={14} className="text-cream" />
+                </div>
+                <span className="eyebrow">Contadores</span>
+                <span className="ml-auto text-[11px] text-cocoa/40">v{foto.version}</span>
+              </div>
+
+              {foto.contadores.length === 0 ? (
+                <p className="text-sm text-cocoa/50">No hay contadores esperados en vecinos.</p>
+              ) : (
+                <div className="overflow-x-auto -mx-2">
+                  <table className="table-glass">
+                    <caption className="sr-only">Estado de los contadores de telelectura</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Piso</th>
+                        <th scope="col">Contador</th>
+                        <th scope="col">Última lectura</th>
+                        <th scope="col" className="text-center">Reloj</th>
+                        <th scope="col">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {foto.contadores.map((c) => (
+                        <tr key={c.piso}>
+                          <td className="font-medium">{c.piso}</td>
+                          <td className="font-mono text-[12px] text-cocoa/60">
+                            {c.device_identification} · {c.serial_number}
+                          </td>
+                          <td>{fechaLocal(c.ultimaLectura)}</td>
+                          <td className="text-center">
+                            {c.desfaseRelojMin === null ? '—' : `${c.desfaseRelojMin} min`}
+                          </td>
+                          <td>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {c.estados.length === 0 ? (
+                                <span className="text-[11px] font-semibold text-sage">OK</span>
+                              ) : (
+                                c.estados.map((e) => <ChipEstado key={e} estado={e} />)
+                              )}
+                              {c.resets.length > 0 && (
+                                <span className="text-[11px] text-cocoa/45">
+                                  {c.resets.map((r) => ETIQUETA_CAMPO[r.campo]).join(', ')}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
