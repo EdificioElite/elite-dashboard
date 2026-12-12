@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.24.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.23.0...v1.24.0) (2026-12-12)
+
+
+### Features
+
+* panel de estado del sistema (R-03) ([#259](https://github.com/EdificioElite/elite-dashboard/issues/259)) ([6dfaa9a](https://github.com/EdificioElite/elite-dashboard/commit/6dfaa9a709c5494c760973568f65045022ff7423))
+
 ## [1.23.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.22.0...v1.23.0) (2026-12-12)
 
 
