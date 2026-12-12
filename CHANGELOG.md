@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.23.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.22.0...v1.23.0) (2026-12-12)
+
+
+### Features
+
+* **acceso:** Documentación en el menú del usuario y fuera el enlace de emergencia ([#252](https://github.com/EdificioElite/elite-dashboard/issues/252)) ([742d337](https://github.com/EdificioElite/elite-dashboard/commit/742d3375fe64f02da6bcf6571349b2dbe12f7a55))
+* añade contactos de Rapid Control y Excom ([#253](https://github.com/EdificioElite/elite-dashboard/issues/253)) ([d0ab19c](https://github.com/EdificioElite/elite-dashboard/commit/d0ab19c5f45b04b6908432154c76816c805f9556))
+* **docs:** usar la barra del dashboard en la documentación ([#250](https://github.com/EdificioElite/elite-dashboard/issues/250)) ([a64c50b](https://github.com/EdificioElite/elite-dashboard/commit/a64c50b2508cf8beb754085be76a46be9f6f435d))
+
 ## [1.22.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.21.5...v1.22.0) (2026-12-07)
 
 
