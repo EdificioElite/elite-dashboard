@@ -9,6 +9,7 @@ import { logger } from '../lib/logger';
 import { createEmailToken } from '../lib/tokens';
 import { sendInviteEmail } from '../lib/email';
 import { clientFromRequest, adminUsersTotal, adminVecinosTotal, invitesTotal } from '../lib/metrics';
+import { registrarAuditoria, diffCampos } from '../lib/auditoria';
 import { Role } from '../lib/jwt';
 
 const VALID_ROLES: Role[] = ['usuario', 'directiva', 'admin'];
@@ -51,18 +52,34 @@ router.put('/admin/vecinos/:piso', authMiddleware, requireAdmin, async (req: Req
       return;
     }
 
+    const beforeResult = await query(
+      'SELECT piso, nombre, email, coeficiente, enviar_email, device_identification, serial_number FROM vecinos WHERE piso = $1',
+      [piso]
+    );
+    if (beforeResult.rows.length === 0) {
+      adminVecinosTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'failure' });
+      res.status(404).json({ error: 'Vecino no encontrado' });
+      return;
+    }
+
     values.push(piso);
     const result = await query(
       `UPDATE vecinos SET ${updates.join(', ')} WHERE piso = $${values.length} RETURNING piso, nombre, email, coeficiente, enviar_email, device_identification, serial_number`,
       values
     );
-
     if (result.rows.length === 0) {
       adminVecinosTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'failure' });
       res.status(404).json({ error: 'Vecino no encontrado' });
       return;
     }
+
     adminVecinosTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'success' });
+    await registrarAuditoria(req, {
+      action: 'vecino.actualizar',
+      entityType: 'vecino',
+      entityId: String(piso),
+      details: diffCampos(beforeResult.rows[0], result.rows[0], allowedFields),
+    });
     res.json(result.rows[0]);
   } catch (err) {
     adminVecinosTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'failure' });
@@ -86,6 +103,12 @@ router.post('/admin/vecinos', authMiddleware, requireAdmin, async (req: Request,
       [piso, nombre || null, email || null, coeficiente || null, enviar_email || false, device_identification || null, serial_number || null]
     );
     adminVecinosTotal.inc({ client: clientFromRequest(req), action: 'create', outcome: 'success' });
+    await registrarAuditoria(req, {
+      action: 'vecino.crear',
+      entityType: 'vecino',
+      entityId: result.rows[0].piso,
+      details: { after: result.rows[0] },
+    });
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
     if (err.code === '23505') {
@@ -168,20 +191,27 @@ router.delete('/admin/vecinos/:piso', authMiddleware, requireAdmin, async (req: 
   try {
     const { piso } = req.params;
 
-    await query('UPDATE usuarios SET vecino_piso = NULL WHERE vecino_piso = $1', [piso]);
-
-    const result = await query(
-      'DELETE FROM vecinos WHERE piso = $1 RETURNING piso',
+    const beforeResult = await query(
+      'SELECT piso, nombre, email, coeficiente, enviar_email, device_identification, serial_number FROM vecinos WHERE piso = $1',
       [piso]
     );
-
-    if (result.rows.length === 0) {
+    if (beforeResult.rows.length === 0) {
       adminVecinosTotal.inc({ client: clientFromRequest(req), action: 'delete', outcome: 'failure' });
       res.status(404).json({ error: 'Vecino no encontrado' });
       return;
     }
 
+    await query('UPDATE usuarios SET vecino_piso = NULL WHERE vecino_piso = $1', [piso]);
+
+    await query('DELETE FROM vecinos WHERE piso = $1', [piso]);
+
     adminVecinosTotal.inc({ client: clientFromRequest(req), action: 'delete', outcome: 'success' });
+    await registrarAuditoria(req, {
+      action: 'vecino.borrar',
+      entityType: 'vecino',
+      entityId: String(piso),
+      details: { before: beforeResult.rows[0] },
+    });
     res.json({ message: 'Vecino eliminado correctamente' });
   } catch (err) {
     adminVecinosTotal.inc({ client: clientFromRequest(req), action: 'delete', outcome: 'failure' });
@@ -211,6 +241,12 @@ router.post('/admin/usuarios', authMiddleware, requireAdmin, async (req: Request
     await sendInviteEmail(email, vecino_piso || null, token);
     invitesTotal.inc({ client: clientFromRequest(req), outcome: 'success' });
     logger.info({ email }, 'Invite sent');
+    await registrarAuditoria(req, {
+      action: 'usuario.invitar',
+      entityType: 'usuario',
+      entityId: email,
+      details: { email, piso: vecino_piso || null, origen: 'email' },
+    });
     res.json({ message: 'Invitación enviada correctamente' });
   } catch (err) {
     invitesTotal.inc({ client: clientFromRequest(req), outcome: 'failure' });
@@ -270,18 +306,34 @@ router.put('/admin/usuarios/:id', authMiddleware, requireAdmin, async (req: Requ
       return;
     }
 
+    const beforeResult = await query(
+      'SELECT id, email, vecino_piso, role FROM usuarios WHERE id = $1',
+      [id]
+    );
+    if (beforeResult.rows.length === 0) {
+      adminUsersTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'failure' });
+      res.status(404).json({ error: 'Usuario no encontrado' });
+      return;
+    }
+
     values.push(id);
     const result = await query(
       `UPDATE usuarios SET ${updates.join(', ')} WHERE id = $${param} RETURNING id, vecino_piso, email, role, created_at`,
       values
     );
-
     if (result.rows.length === 0) {
+      adminUsersTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'failure' });
       res.status(404).json({ error: 'Usuario no encontrado' });
       return;
     }
 
     adminUsersTotal.inc({ client: clientFromRequest(req), action: 'update', outcome: 'success' });
+    await registrarAuditoria(req, {
+      action: 'usuario.actualizar',
+      entityType: 'usuario',
+      entityId: String(id),
+      details: diffCampos(beforeResult.rows[0], result.rows[0], ['email', 'vecino_piso', 'role']),
+    });
     res.json(result.rows[0]);
   } catch (err: any) {
     if (err.code === '23505') {
@@ -321,6 +373,12 @@ router.put('/admin/usuarios/:id/password', authMiddleware, requireAdmin, async (
     }
 
     adminUsersTotal.inc({ client: clientFromRequest(req), action: 'change_password', outcome: 'success' });
+    await registrarAuditoria(req, {
+      action: 'usuario.password',
+      entityType: 'usuario',
+      entityId: String(id),
+      details: { changed: true },
+    });
     res.json({ message: 'Contraseña actualizada' });
   } catch (err) {
     adminUsersTotal.inc({ client: clientFromRequest(req), action: 'change_password', outcome: 'failure' });
@@ -340,7 +398,7 @@ router.delete('/admin/usuarios/:id', authMiddleware, requireAdmin, async (req: R
     }
 
     const result = await query(
-      `DELETE FROM usuarios WHERE id = $1 RETURNING id`,
+      `DELETE FROM usuarios WHERE id = $1 RETURNING id, email, vecino_piso, role`,
       [id]
     );
 
@@ -351,6 +409,12 @@ router.delete('/admin/usuarios/:id', authMiddleware, requireAdmin, async (req: R
     }
 
     adminUsersTotal.inc({ client: clientFromRequest(req), action: 'delete', outcome: 'success' });
+    await registrarAuditoria(req, {
+      action: 'usuario.borrar',
+      entityType: 'usuario',
+      entityId: String(id),
+      details: { before: result.rows[0] },
+    });
     res.json({ message: 'Usuario eliminado' });
   } catch (err) {
     adminUsersTotal.inc({ client: clientFromRequest(req), action: 'delete', outcome: 'failure' });
@@ -380,6 +444,12 @@ router.post('/admin/invitar', authMiddleware, requireAdmin, rateLimit(100, 60 * 
     await sendInviteEmail(vecino.email, vecino.piso, token);
     invitesTotal.inc({ client: clientFromRequest(req), outcome: 'success' });
     logger.info({ email: vecino.email, piso: vecino.piso }, 'Invite sent');
+    await registrarAuditoria(req, {
+      action: 'vecino.invitar',
+      entityType: 'vecino',
+      entityId: vecino.piso,
+      details: { email: vecino.email, piso: vecino.piso },
+    });
     res.json({ message: 'Invitación enviada correctamente' });
   } catch (err) {
     invitesTotal.inc({ client: clientFromRequest(req), outcome: 'failure' });

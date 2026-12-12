@@ -1019,6 +1019,9 @@ describe('Admin routes', () => {
 
     it('updates user for admin', async () => {
       mockQuery.mockResolvedValueOnce({
+        rows: [{ id: 2, vecino_piso: '2A', email: 'old@test.com', role: 'usuario' }],
+      });
+      mockQuery.mockResolvedValueOnce({
         rows: [{ id: 2, vecino_piso: '2A', email: 'updated@test.com', role: 'usuario', created_at: '2026-01-01' }],
       });
       const app = createApp();
@@ -1062,6 +1065,9 @@ describe('Admin routes', () => {
       const err = new Error() as any;
       err.code = '23505';
       err.constraint = 'usuarios_email_key';
+      mockQuery.mockResolvedValueOnce({
+        rows: [{ id: 2, vecino_piso: '2A', email: 'old@test.com', role: 'usuario' }],
+      });
       mockQuery.mockRejectedValueOnce(err);
       const app = createApp();
       const res = await request(app)
@@ -1233,6 +1239,9 @@ describe('Admin routes', () => {
   describe('PUT /api/admin/vecinos/:piso', () => {
     beforeEach(() => {
       vi.resetAllMocks();
+      mockQuery.mockResolvedValueOnce({
+        rows: [{ piso: '1A', nombre: 'Anterior', email: 'old@e.com', coeficiente: '0.20', enviar_email: false, device_identification: 'D1', serial_number: 'S1' }],
+      });
     });
 
     it('returns 403 for non-admin user', async () => {
@@ -1274,6 +1283,10 @@ describe('Admin routes', () => {
       expect(mockQuery).toHaveBeenCalledWith(
         expect.stringContaining('UPDATE vecinos'),
         expect.arrayContaining(['Nuevo nombre', '1A'])
+      );
+      expect(mockQuery).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO auditoria'),
+        expect.arrayContaining(['vecino.actualizar', 'vecino', '1A'])
       );
     });
 
@@ -1421,6 +1434,7 @@ describe('Admin routes', () => {
     });
 
     it('deletes vecino for admin', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [{ piso: '7A', nombre: 'V7', email: 'v7@e.com' }] }); // before
       mockQuery.mockResolvedValueOnce({ rows: [] }); // UPDATE usuarios
       mockQuery.mockResolvedValueOnce({ rows: [{ piso: '7A' }] }); // DELETE
       const app = createApp();
@@ -1442,6 +1456,7 @@ describe('Admin routes', () => {
     });
 
     it('sets usuario.vecino_piso to NULL when vecino is deleted', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [{ piso: '7A', nombre: 'V7', email: 'v7@e.com' }] }); // before
       mockQuery.mockResolvedValueOnce({ rows: [] }); // UPDATE usuarios
       mockQuery.mockResolvedValueOnce({ rows: [{ piso: '7A' }] }); // DELETE
       const app = createApp();
