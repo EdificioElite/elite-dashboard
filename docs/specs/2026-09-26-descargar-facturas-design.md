@@ -1,5 +1,9 @@
 # Descarga de facturas de aerotermia
 
+> **Nota (2026-12-12):** el volcado de `aerotermia` confirma `SELECT` sobre
+> `facturas` para `dashboard_api`; los permisos de `dashboard_api_dev` sobre
+> `aerotermia-dev` no se han verificado.
+
 ## Objetivo
 
 Permitir a los vecinos descargar sus facturas de aerotermia en PDF, reutilizando

@@ -46,7 +46,7 @@ Las migraciones SQL viven en `api/migrations/` y se ejecutan **automáticamente*
 **Reglas:**
 
 - Los archivos de migración los **commitea el agente** para que un humano los revise antes de mergear (igual que antes).
-- Los roles `migrator` / `migrator_dev` y la tabla `schema_migrations` son propios del dashboard. **Los roles y tablas de n8n (`n8nuser`, `n8n`, `contadores`, `facturas`, `facturaelectrica`, `consumos`) son de otro servicio separado: no se tocan ni se usan.**
+- Los roles `migrator` / `migrator_dev` son del dashboard; en producción la tabla `schema_migrations` es propiedad de `n8nuser` y `migrator` tiene `ALL`. **Las tablas de n8n (`contadores`, `consumos`, `facturas`, `facturaelectrica`, `emailsprocesadosn8n`) son de otro servicio: no se modifica su esquema.** El dashboard las lee y escribe `contadores` con la ingesta (`POST /api/contadores`, migración 012).
 - Los roles de migración `migrator` / `migrator_dev` son **SUPERUSER**: las migraciones hacen operaciones de superuser (`ALTER TABLE ... OWNER`, `GRANT ... TO otros roles`, `CREATE ROLE`) que un rol de mínimos privilegios no puede hacer de forma fiable. Se usan **solo** en el init-container de migraciones.
 - Roles de runtime: `dashboard_api` (prod) y `dashboard_api_dev` (dev), con mínimos privilegios.
 
@@ -77,10 +77,12 @@ INSERT INTO schema_migrations (name) VALUES
   ('007_facturaelectrica.sql'),
   ('008_multi_usuario_por_piso.sql'),
   ('009_juntas.sql'),
-  ('010_replace_is_admin_with_role.sql')
+  ('010_replace_is_admin_with_role.sql'),
+  ('011_refresh_tokens.sql'),
+  ('012_grant_contadores_write.sql')
 ON CONFLICT (name) DO NOTHING;
 ```
 
-> El baseline evita que el init-container re-ejecute 001–010 (la `002` referencia `DATABASE elite`, nombre incorrecto; la real es `aerotermia`).
+> El baseline evita que el init-container re-ejecute 001–012 (la `002` referencia `DATABASE elite`, nombre incorrecto; la real es `aerotermia`).
 
 3. Los init-containers `dashboard-api-migrate` / `dashboard-api-dev-migrate` están definidos en el repo `portainer-compose` (directorio `dashboards/`), donde se configura el `DATABASE_URL` de los roles `migrator` (prod) y `migrator_dev` (dev).

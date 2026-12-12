@@ -1,5 +1,11 @@
 # Compresión y retención de `contadores` con TimescaleDB — Design
 
+> **Nota (2026-12-12):** documento histórico de diseño. La conversión ya está
+> hecha: `contadores` es una hypertable con chunks de 7 días y compresión; la
+> versión real de TimescaleDB es **2.20.1** (no 2.30.1) y la ingesta la hace la
+> API del dashboard. El estado vigente está en
+> [`docs/runbooks/timescaledb-contadores-hypertable.md`](../runbooks/timescaledb-contadores-hypertable.md).
+
 ## Objetivo
 
 1. Que los datos ocupen menos disco.
