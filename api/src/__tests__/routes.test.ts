@@ -64,6 +64,10 @@ const mockRevokeRefreshToken = revokeRefreshToken as ReturnType<typeof vi.fn>;
 import { query } from '../db';
 const mockQuery = query as ReturnType<typeof vi.fn>;
 
+function auditCall() {
+  return mockQuery.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO auditoria'));
+}
+
 import { getPDFStream } from '../lib/googleDrive';
 const mockGetPDFStream = getPDFStream as ReturnType<typeof vi.fn>;
 
@@ -946,6 +950,11 @@ describe('Admin routes', () => {
         .send({ email: 'new@test.com', vecino_piso: '2A' });
       expect(res.status).toBe(200);
       expect(res.body.message).toBe('Invitación enviada correctamente');
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining([1, 'test@test.com', 'admin', 'usuario.invitar', 'usuario', 'new@test.com']));
+      expect(JSON.parse(audit![1][6])).toEqual({ email: 'new@test.com', piso: '2A', origen: 'email' });
     });
 
     it('returns 400 when vecino does not exist', async () => {
@@ -1031,6 +1040,15 @@ describe('Admin routes', () => {
         .send({ email: 'updated@test.com' });
       expect(res.status).toBe(200);
       expect(res.body.email).toBe('updated@test.com');
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining([1, 'test@test.com', 'admin', 'usuario.actualizar', 'usuario', '2']));
+      expect(JSON.parse(audit![1][6])).toEqual({
+        before: { email: 'old@test.com' },
+        after: { email: 'updated@test.com' },
+        changed: ['email'],
+      });
     });
 
     it('returns 400 for invalid role', async () => {
@@ -1123,6 +1141,12 @@ describe('Admin routes', () => {
         .set('Authorization', `Bearer ${userToken('admin')}`)
         .send({ password: 'newpassword' });
       expect(res.status).toBe(200);
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining([1, 'test@test.com', 'admin', 'usuario.password', 'usuario', '2']));
+      expect(JSON.parse(audit![1][6])).toEqual({ changed: true });
+      expect(JSON.stringify(audit![1])).not.toContain('newpassword');
     });
   });
 
@@ -1159,12 +1183,19 @@ describe('Admin routes', () => {
     });
 
     it('deletes user for admin', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [{ id: 2 }] });
+      mockQuery.mockResolvedValueOnce({ rows: [{ id: 2, email: 'u@test.com', vecino_piso: '2A', role: 'usuario' }] });
       const app = createApp();
       const res = await request(app)
         .delete('/api/admin/usuarios/2')
         .set('Authorization', `Bearer ${userToken('admin')}`);
       expect(res.status).toBe(200);
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining([1, 'test@test.com', 'admin', 'usuario.borrar', 'usuario', '2']));
+      expect(JSON.parse(audit![1][6])).toEqual({
+        before: { id: 2, email: 'u@test.com', vecino_piso: '2A', role: 'usuario' },
+      });
     });
   });
 
@@ -1233,6 +1264,11 @@ describe('Admin routes', () => {
         .send({ piso: '2A' });
       expect(res.status).toBe(200);
       expect(res.body.message).toContain('Invitación enviada');
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining([1, 'test@test.com', 'admin', 'vecino.invitar', 'vecino', '2A']));
+      expect(JSON.parse(audit![1][6])).toEqual({ email: 'a@a.com', piso: '2A' });
     });
   });
 
@@ -1272,7 +1308,9 @@ describe('Admin routes', () => {
     });
 
     it('updates vecino nombre for admin', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [{ piso: '1A', nombre: 'Nuevo nombre', email: 'v@e.com' }] });
+      mockQuery.mockResolvedValueOnce({
+        rows: [{ piso: '1A', nombre: 'Nuevo nombre', email: 'old@e.com', coeficiente: '0.20', enviar_email: false, device_identification: 'D1', serial_number: 'S1' }],
+      });
       const app = createApp();
       const res = await request(app)
         .put('/api/admin/vecinos/1A')
@@ -1284,10 +1322,15 @@ describe('Admin routes', () => {
         expect.stringContaining('UPDATE vecinos'),
         expect.arrayContaining(['Nuevo nombre', '1A'])
       );
-      expect(mockQuery).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO auditoria'),
-        expect.arrayContaining(['vecino.actualizar', 'vecino', '1A'])
-      );
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining([1, 'test@test.com', 'admin', 'vecino.actualizar', 'vecino', '1A']));
+      expect(JSON.parse(audit![1][6])).toEqual({
+        before: { nombre: 'Anterior' },
+        after: { nombre: 'Nuevo nombre' },
+        changed: ['nombre'],
+      });
     });
 
     it('updates vecino email for admin', async () => {
@@ -1398,6 +1441,11 @@ describe('Admin routes', () => {
       expect(res.body.piso).toBe('7A');
       expect(res.body.nombre).toBe('Vecino 7A');
       expect(res.body.email).toBe('vecino7a@elite.com');
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining([1, 'test@test.com', 'admin', 'vecino.crear', 'vecino', '7A']));
+      expect(JSON.parse(audit![1][6]).after.piso).toBe('7A');
     });
 
     it('returns 409 when piso already exists', async () => {
@@ -1443,6 +1491,11 @@ describe('Admin routes', () => {
         .set('Authorization', `Bearer ${userToken('admin')}`);
       expect(res.status).toBe(200);
       expect(res.body.message).toMatch(/eliminado/);
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining([1, 'test@test.com', 'admin', 'vecino.borrar', 'vecino', '7A']));
+      expect(JSON.parse(audit![1][6]).before.piso).toBe('7A');
     });
 
     it('returns 404 when vecino not found', async () => {

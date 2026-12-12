@@ -61,6 +61,14 @@ describe('AuditoriaPage', () => {
     await waitFor(() => expect(screen.getByText(/no hay registros de auditoría/i)).toBeInTheDocument());
   });
 
+  it('muestra el error sin filas antiguas ni estado vacío', async () => {
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('fallo de red'));
+    render(<MemoryRouter><AuditoriaPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText(/no se pudo cargar la auditoría/i)).toBeInTheDocument());
+    expect(screen.getByText('fallo de red')).toBeInTheDocument();
+    expect(screen.queryByText(/no hay registros de auditoría/i)).not.toBeInTheDocument();
+  });
+
   it('vuelve a pedir al filtrar por actor', async () => {
     vi.mocked(apiFetch).mockResolvedValue(respuesta({ total: 0, entries: [] }));
     render(<MemoryRouter><AuditoriaPage /></MemoryRouter>);

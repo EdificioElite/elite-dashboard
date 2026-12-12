@@ -172,7 +172,9 @@ describe('GET /api/admin/auditoria', () => {
       '/api/admin/auditoria?limit=0',
       '/api/admin/auditoria?limit=201',
       '/api/admin/auditoria?offset=-1',
+      '/api/admin/auditoria?offset=1e21',
       '/api/admin/auditoria?entity_type=otro',
+      '/api/admin/auditoria?desde=2026-12-13T00:00:00Z&hasta=2026-12-12T00:00:00Z',
     ];
     for (const ruta of casos) {
       const res = await request(apiApp()).get(ruta).set('Authorization', `Bearer ${adminToken()}`);

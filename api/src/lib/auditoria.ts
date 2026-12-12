@@ -40,7 +40,7 @@ export async function registrarAuditoria(req: Request, entrada: EntradaAuditoria
     );
   } catch (err) {
     logger.error(
-      { err, action: entrada.action, entityType: entrada.entityType, entityId: entrada.entityId },
+      { err, action: entrada.action, entityType: entrada.entityType },
       'Auditoría: fallo al registrar',
     );
   }

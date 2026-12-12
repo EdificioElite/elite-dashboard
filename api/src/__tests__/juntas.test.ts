@@ -30,6 +30,10 @@ vi.mock('../lib/googleDrive', () => ({
 import { query } from '../db';
 const mockQuery = query as ReturnType<typeof vi.fn>;
 
+function auditCall() {
+  return mockQuery.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO auditoria'));
+}
+
 import { uploadPDF, getPDFStream, deleteFile, renameFile } from '../lib/googleDrive';
 const mockUploadPDF = uploadPDF as ReturnType<typeof vi.fn>;
 const mockGetPDFStream = getPDFStream as ReturnType<typeof vi.fn>;
@@ -198,6 +202,15 @@ describe('Juntas routes', () => {
       expect(res.status).toBe(201);
       expect(res.body.tipo).toBe('vecinal_ordinaria');
       expect(mockUploadPDF).not.toHaveBeenCalled();
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining(['junta.crear', 'junta', '1']));
+      expect(JSON.parse(audit![1][6]).after).toEqual({
+        tipo: 'vecinal_ordinaria',
+        fecha: '2026-05-29',
+        file_name: 'JVO-2026-05-29.pdf',
+      });
     });
 
     it('creates junta with file upload', async () => {
@@ -230,7 +243,9 @@ describe('Juntas routes', () => {
 
     it('updates tipo and renames file in Drive', async () => {
       mockQuery.mockResolvedValueOnce({ rows: [currentJunta] });
-      mockQuery.mockResolvedValueOnce({ rows: [sampleJunta] });
+      mockQuery.mockResolvedValueOnce({
+        rows: [{ ...sampleJunta, tipo: 'vecinal_extraordinaria', file_name: 'JVE-2026-05-29.pdf' }],
+      });
       const app = createApp();
       const res = await request(app)
         .put('/api/admin/juntas/1')
@@ -238,6 +253,11 @@ describe('Juntas routes', () => {
         .send({ tipo: 'vecinal_extraordinaria' });
       expect(res.status).toBe(200);
       expect(mockRenameFile).toHaveBeenCalledWith('drive-file-123', 'JVE-2026-05-29.pdf');
+
+      const audit = auditCall();
+      expect(audit).toBeDefined();
+      expect(audit![1]).toEqual(expect.arrayContaining(['junta.actualizar', 'junta', '1']));
+      expect(JSON.parse(audit![1][6]).changed).toEqual(['tipo', 'file_name']);
     });
 
     it('replaces file when new archivo provided', async () => {

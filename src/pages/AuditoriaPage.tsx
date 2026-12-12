@@ -51,6 +51,13 @@ function fechaLocal(iso: string): string {
   });
 }
 
+function aISO(valor: string, finDeMinuto = false): string {
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return valor;
+  if (finDeMinuto) fecha.setSeconds(59, 999);
+  return fecha.toISOString();
+}
+
 function RolChip({ rol }: { rol: string }) {
   const color = rol === 'admin' ? 'var(--accent-2)' : 'var(--sage)';
   return (
@@ -76,7 +83,10 @@ export default function AuditoriaPage() {
     setLoading(true);
     const params = new URLSearchParams({ limit: String(LIMIT), offset: String(offset) });
     for (const [clave, valor] of Object.entries(filtros)) {
-      if (valor) params.set(clave, valor);
+      if (!valor) continue;
+      if (clave === 'desde') params.set(clave, aISO(valor));
+      else if (clave === 'hasta') params.set(clave, aISO(valor, true));
+      else params.set(clave, valor);
     }
     try {
       const data = await apiFetch<RespuestaAuditoria>(`/admin/auditoria?${params.toString()}`);
@@ -84,6 +94,8 @@ export default function AuditoriaPage() {
       setTotal(data.total);
       setError(null);
     } catch (err: any) {
+      setEntradas([]);
+      setTotal(0);
       setError(err?.message || 'No se pudo cargar la auditoría');
     } finally {
       setLoading(false);
@@ -177,7 +189,6 @@ export default function AuditoriaPage() {
           <div className="flex items-center gap-2 mt-4">
             <button onClick={aplicarFiltros} className="btn btn-primary">Filtrar</button>
             <button onClick={limpiar} className="btn">Limpiar</button>
-            {error && <span className="text-sm text-accent-2" role="alert">{error}</span>}
           </div>
         </div>
 
@@ -187,7 +198,13 @@ export default function AuditoriaPage() {
             <span className="ml-auto text-[11px] text-cocoa/40">Página {Math.floor(offset / LIMIT) + 1}</span>
           </div>
 
-          {loading ? (
+          {error ? (
+            <div role="alert" className="text-sm text-cocoa/70">
+              <p className="font-semibold text-accent-2">No se pudo cargar la auditoría.</p>
+              <p className="text-cocoa/50 mt-1">{error}</p>
+              <button onClick={cargar} className="btn mt-3">Reintentar</button>
+            </div>
+          ) : loading ? (
             <p className="text-sm text-cocoa/50">Cargando...</p>
           ) : entradas.length === 0 ? (
             <p className="text-sm text-cocoa/50">No hay registros de auditoría.</p>
@@ -237,22 +254,24 @@ export default function AuditoriaPage() {
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 mt-4">
-            <button
-              className="btn"
-              disabled={offset === 0 || loading}
-              onClick={() => setOffset(Math.max(0, offset - LIMIT))}
-            >
-              Anterior
-            </button>
-            <button
-              className="btn"
-              disabled={offset + LIMIT >= total || loading}
-              onClick={() => setOffset(offset + LIMIT)}
-            >
-              Siguiente
-            </button>
-          </div>
+          {!error && entradas.length > 0 && (
+            <div className="flex items-center justify-end gap-2 mt-4">
+              <button
+                className="btn"
+                disabled={offset === 0 || loading}
+                onClick={() => setOffset(Math.max(0, offset - LIMIT))}
+              >
+                Anterior
+              </button>
+              <button
+                className="btn"
+                disabled={offset + LIMIT >= total || loading}
+                onClick={() => setOffset(offset + LIMIT)}
+              >
+                Siguiente
+              </button>
+            </div>
+          )}
         </div>
       </main>
     </div>

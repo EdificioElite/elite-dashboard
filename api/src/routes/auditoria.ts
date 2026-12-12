@@ -33,7 +33,7 @@ router.get(
         res.status(400).json({ error: 'limit debe ser un entero entre 1 y 200' });
         return;
       }
-      if (!Number.isInteger(offset) || offset < 0) {
+      if (!Number.isSafeInteger(offset) || offset < 0) {
         res.status(400).json({ error: 'offset debe ser un entero mayor o igual que 0' });
         return;
       }
@@ -58,6 +58,10 @@ router.get(
         res.status(400).json({ error: `entity_type inválido. Valores: ${ENTITY_TYPES.join(', ')}` });
         return;
       }
+      if (desde && hasta && new Date(desde).getTime() > new Date(hasta).getTime()) {
+        res.status(400).json({ error: 'desde no puede ser posterior a hasta' });
+        return;
+      }
 
       const where: string[] = [];
       const params: unknown[] = [];
@@ -71,7 +75,8 @@ router.get(
         where.push(`entity_type = $${params.length}`);
       }
       if (actor) {
-        params.push(`%${actor}%`);
+        const escapado = actor.replace(/[\\%_]/g, '\\$&');
+        params.push(`%${escapado}%`);
         where.push(`actor_email ILIKE $${params.length}`);
       }
       if (desde) {
