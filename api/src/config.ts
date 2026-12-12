@@ -67,5 +67,8 @@ export const config = {
   contadoresIngestPassword: process.env.CONTADORES_INGEST_PASSWORD || '',
   contadoresUptimeUrl: process.env.CONTADORES_UPTIME_URL || '',
   contadoresStaleMinutes: +(process.env.CONTADORES_STALE_MINUTES || '120'),
+  contadoresMissingMinutes: +(process.env.CONTADORES_MISSING_MINUTES || '15'),
+  contadoresStoppedMinutes: +(process.env.CONTADORES_STOPPED_MINUTES || '30'),
+  appVersion: process.env.APP_VERSION || 'dev',
   docsJwtSecret: process.env.DOCS_JWT_SECRET || 'dev-docs-secret-change-me',
 };
