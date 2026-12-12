@@ -44,14 +44,14 @@ describe('GET /api/admin/estado', () => {
       .mockResolvedValueOnce({ rows: [{ ultima_ingesta: new Date(now) }] })
       .mockResolvedValueOnce({ rows: [
         // 1A: reset de calor (100 < 200 entre las dos últimas)
-        { piso: '1A', device_identification: 'A', serial_number: '1', created: iso(60_000), datetime_inst_value_0_0_0: iso(60_000), energy_wh_inst_value_0_0_0: 100, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 10, volume_m3_inst_value_0_0_0: 5, volume_m3_inst_value_0_1_0: 1 },
-        { piso: '1A', device_identification: 'A', serial_number: '1', created: iso(300_000), datetime_inst_value_0_0_0: iso(300_000), energy_wh_inst_value_0_0_0: 200, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 10, volume_m3_inst_value_0_0_0: 5, volume_m3_inst_value_0_1_0: 1 },
+        { piso: '1A', device_identification: 'A', serial_number: '1', created: iso(60_000), desfase_min: 0, energy_wh_inst_value_0_0_0: 100, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 10, volume_m3_inst_value_0_0_0: 5, volume_m3_inst_value_0_1_0: 1 },
+        { piso: '1A', device_identification: 'A', serial_number: '1', created: iso(300_000), desfase_min: 0, energy_wh_inst_value_0_0_0: 200, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 10, volume_m3_inst_value_0_0_0: 5, volume_m3_inst_value_0_1_0: 1 },
         // 1B: lectura de hace 20 min → faltante
-        { piso: '1B', device_identification: 'B', serial_number: '2', created: iso(20 * 60_000), datetime_inst_value_0_0_0: iso(20 * 60_000), energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
+        { piso: '1B', device_identification: 'B', serial_number: '2', created: iso(20 * 60_000), desfase_min: 0, energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
         // 1C: reloj 180 min por detrás → desactualizado
-        { piso: '1C', device_identification: 'C', serial_number: '3', created: iso(60_000), datetime_inst_value_0_0_0: iso(180 * 60_000), energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
+        { piso: '1C', device_identification: 'C', serial_number: '3', created: iso(60_000), desfase_min: 180, energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
         // 1D: al día
-        { piso: '1D', device_identification: 'D', serial_number: '4', created: iso(60_000), datetime_inst_value_0_0_0: iso(60_000), energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
+        { piso: '1D', device_identification: 'D', serial_number: '4', created: iso(60_000), desfase_min: 0, energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
       ]});
     const res = await request(app()).get('/api/admin/estado').set('Authorization', `Bearer ${admin()}`);
     expect(res.status).toBe(200);
@@ -61,8 +61,54 @@ describe('GET /api/admin/estado', () => {
     expect(porPiso['1A'].resets).toEqual([{ campo: 'calor' }]);
     expect(porPiso['1B'].estados).toEqual(['faltante']);
     expect(porPiso['1C'].estados).toEqual(['desactualizado']);
+    expect(porPiso['1C'].desfaseRelojMin).toBe(180);
     expect(porPiso['1D'].estados).toEqual([]);
+    expect(porPiso['1D'].desfaseRelojMin).toBe(0);
     expect(res.body.contadores[res.body.contadores.length - 1].piso).toBe('1D');
+    expect(res.body.version).toBe('dev');
+    expect(res.body.umbrales).toEqual({ faltanteMin: 15, desactualizadoMin: 120, paradaMin: 30 });
+    expect(String(mockQuery.mock.calls[1][0])).toContain("AT TIME ZONE 'UTC'");
+  });
+
+  it('usa los minutos crudos antes de redondear el desfase de reloj', async () => {
+    const now = Date.now();
+    const fila = {
+      piso: '1A', device_identification: 'A', serial_number: '1',
+      created: new Date(now).toISOString(), desfase_min: 119.6,
+      energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1,
+      volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1,
+    };
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ ultima_ingesta: new Date(now) }] })
+      .mockResolvedValueOnce({ rows: [fila] });
+    const primero = await request(app()).get('/api/admin/estado').set('Authorization', `Bearer ${admin()}`);
+    expect(primero.body.contadores[0].desfaseRelojMin).toBe(120);
+    expect(primero.body.contadores[0].estados).toEqual([]);
+
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ ultima_ingesta: new Date(now) }] })
+      .mockResolvedValueOnce({ rows: [{ ...fila, desfase_min: 120 }] });
+    const segundo = await request(app()).get('/api/admin/estado').set('Authorization', `Bearer ${admin()}`);
+    expect(segundo.body.contadores[0].estados).toEqual(['desactualizado']);
+  });
+
+  it('marca faltante a un vecino sin ninguna lectura', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ ultima_ingesta: new Date() }] })
+      .mockResolvedValueOnce({ rows: [
+        { piso: '1A', device_identification: 'A', serial_number: '1', created: null, desfase_min: null, energy_wh_inst_value_0_0_0: null, energy_manufacturer_specific_02_wh_inst_value_0_0_0: null, volume_m3_inst_value_0_0_0: null, volume_m3_inst_value_0_1_0: null },
+      ]});
+    const res = await request(app()).get('/api/admin/estado').set('Authorization', `Bearer ${admin()}`);
+    expect(res.body.resumen).toEqual({ esperados: 1, conLectura: 0, faltantes: 1, desactualizados: 0, resets: 0 });
+    expect(res.body.contadores[0].ultimaLectura).toBeNull();
+    expect(res.body.contadores[0].estados).toEqual(['faltante']);
+  });
+
+  it('devuelve 500 sin filtrar el error si la base falla', async () => {
+    mockQuery.mockRejectedValueOnce(new Error('db down'));
+    const res = await request(app()).get('/api/admin/estado').set('Authorization', `Bearer ${admin()}`);
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Error interno del servidor' });
   });
 
   it('marca ingestaParada cuando la última ingesta tiene más de 30 min', async () => {
@@ -70,7 +116,7 @@ describe('GET /api/admin/estado', () => {
     mockQuery
       .mockResolvedValueOnce({ rows: [{ ultima_ingesta: old }] })
       .mockResolvedValueOnce({ rows: [
-        { piso: '1A', device_identification: 'A', serial_number: '1', created: old, datetime_inst_value_0_0_0: old, energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
+        { piso: '1A', device_identification: 'A', serial_number: '1', created: old, desfase_min: 0, energy_wh_inst_value_0_0_0: 1, energy_manufacturer_specific_02_wh_inst_value_0_0_0: 1, volume_m3_inst_value_0_0_0: 1, volume_m3_inst_value_0_1_0: 1 },
       ]});
     const res = await request(app()).get('/api/admin/estado').set('Authorization', `Bearer ${admin()}`);
     expect(res.body.ingestaParada).toBe(true);

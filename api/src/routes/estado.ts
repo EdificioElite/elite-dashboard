@@ -16,7 +16,7 @@ interface FilaEstado {
   device_identification: string;
   serial_number: string;
   created: Date | string | null;
-  datetime_inst_value_0_0_0: Date | string | null;
+  desfase_min: string | number | null;
   energy_wh_inst_value_0_0_0: string | number | null;
   energy_manufacturer_specific_02_wh_inst_value_0_0_0: string | number | null;
   volume_m3_inst_value_0_0_0: string | number | null;
@@ -55,7 +55,8 @@ router.get(
       const ultimaRes = await query('SELECT MAX(created) AS ultima_ingesta FROM contadores');
       const filasRes = await query(`
         SELECT v.piso, v.device_identification, v.serial_number,
-               c.created, c.datetime_inst_value_0_0_0,
+               c.created,
+               EXTRACT(EPOCH FROM (c.created - (c.datetime_inst_value_0_0_0 AT TIME ZONE 'UTC'))) / 60 AS desfase_min,
                c.energy_wh_inst_value_0_0_0,
                c.energy_manufacturer_specific_02_wh_inst_value_0_0_0,
                c.volume_m3_inst_value_0_0_0,
@@ -104,13 +105,12 @@ router.get(
           ultimaIngesta === null ||
           ultimaIngesta.getTime() - ultimaFecha.getTime() > config.contadoresMissingMinutes * 60_000;
 
-        const reloj = ultima ? fecha(ultima.datetime_inst_value_0_0_0) : null;
-        const desfaseRelojMin =
-          ultimaFecha && reloj
-            ? Math.round((ultimaFecha.getTime() - reloj.getTime()) / 60_000)
-            : null;
+        const desfaseRaw = ultima?.desfase_min;
+        const desfaseMin =
+          desfaseRaw === null || desfaseRaw === undefined ? null : Number(desfaseRaw);
+        const desfaseRelojMin = desfaseMin === null ? null : Math.round(desfaseMin);
         const desactualizado =
-          desfaseRelojMin !== null && desfaseRelojMin >= config.contadoresStaleMinutes;
+          desfaseMin !== null && desfaseMin >= config.contadoresStaleMinutes;
 
         const resets = ultima && anterior
           ? detectarResets(
