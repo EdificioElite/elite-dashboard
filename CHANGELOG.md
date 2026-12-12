@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.24.1](https://github.com/EdificioElite/elite-dashboard/compare/v1.24.0...v1.24.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* comparar el reloj del contador en hora de Madrid ([#261](https://github.com/EdificioElite/elite-dashboard/issues/261)) ([fd1f616](https://github.com/EdificioElite/elite-dashboard/commit/fd1f616e6df1e35902d9f4e0653bf364536e072b))
+
 ## [1.24.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.23.0...v1.24.0) (2026-12-12)
 
 
