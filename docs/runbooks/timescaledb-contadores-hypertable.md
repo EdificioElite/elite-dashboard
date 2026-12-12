@@ -9,6 +9,12 @@
 > comprimidos y 2 actuales). Las políticas de compresión (a partir de 7 días,
 > cada 12 h) y retención (5 años, diaria) están en
 > `_timescaledb_config.bgw_job`, con propietario `n8nuser`.
+>
+> Diferencia conocida dev/prod: en `aerotermia-dev`, `contadores` mantiene
+> `varchar(255)` en `device_identification`, `device_position`, `device_type` y
+> `manufacturer`; en prod son `varchar`. No se pueden alterar con la compresión
+> activa (`operation not supported on hypertables that have columnstore
+> enabled`). No afecta al funcionamiento.
 
 ## 0. Pre-checks
 
