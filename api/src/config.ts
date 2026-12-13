@@ -72,5 +72,11 @@ export const config = {
   appVersion: process.env.APP_VERSION || 'dev',
   schedulerEnabled: process.env.SCHEDULER_ENABLED !== 'false',
   schedulerTimezone: process.env.SCHEDULER_TIMEZONE || 'Europe/Madrid',
+  datadisUser: process.env.DATADIS_USER || '',
+  datadisPassword: process.env.DATADIS_PASSWORD || '',
+  datadisBaseUrl: process.env.DATADIS_BASE_URL || 'https://datadis.es',
+  datadisDistributorCode: process.env.DATADIS_DISTRIBUTOR_CODE || '5',
+  datadisPointType: process.env.DATADIS_POINT_TYPE || '4',
+  datadisTimeoutMs: +(process.env.DATADIS_TIMEOUT_MS || '30000'),
   docsJwtSecret: process.env.DOCS_JWT_SECRET || 'dev-docs-secret-change-me',
 };
