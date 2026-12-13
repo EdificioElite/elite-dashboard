@@ -7,6 +7,7 @@ import { createHttpMetrics } from './lib/httpMetrics';
 import authRoutes from './routes/auth';
 import consumosRoutes from './routes/consumos';
 import facturasRoutes from './routes/facturas';
+import facturasSuministrosRoutes from './routes/facturasSuministros';
 import adminRoutes from './routes/admin';
 import adminAerotermiaRoutes from './routes/adminAerotermia';
 import auditoriaRoutes from './routes/auditoria';
@@ -43,6 +44,7 @@ export function createApp() {
   app.use('/api', authRoutes);
   app.use('/api', consumosRoutes);
   app.use('/api', facturasRoutes);
+  app.use('/api', facturasSuministrosRoutes);
   app.use('/api', adminRoutes);
   app.use('/api', adminAerotermiaRoutes);
   app.use('/api', auditoriaRoutes);

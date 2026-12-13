@@ -1,0 +1,233 @@
+import { Router, Request, Response } from 'express';
+import { query } from '../db';
+import { authMiddleware } from '../middleware/auth';
+import { logger } from '../lib/logger';
+import { getPDFStream } from '../lib/googleDrive';
+import {
+  clientFromRequest,
+  facturasSuministrosDescargasTotal,
+} from '../lib/metrics';
+
+const router = Router();
+
+// Columnas del listado y del detalle. El nombre y el color de la línea vienen
+// del JOIN con `lineas_suministro` para que el dashboard pinte la tarjeta.
+const CAMPOS_FACTURA = `
+  f.id,
+  f.tipo,
+  f.proveedor,
+  f.linea_id,
+  l.nombre AS linea_nombre,
+  l.color AS linea_color,
+  f.numero_factura,
+  f.referencia,
+  f.periodo_inicio,
+  f.periodo_fin,
+  f.fecha_emision,
+  f.importe,
+  f.moneda,
+  f.consumo,
+  f.unidad_consumo,
+  f.estado,
+  f.motivo_estado,
+  f.nombre_archivo,
+  (f.drive_file_id IS NOT NULL) AS tiene_pdf,
+  f.created_at,
+  f.updated_at
+`;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Primer valor textual de un query param (Express puede dar arrays). */
+function textoQuery(valor: unknown): string | undefined {
+  if (typeof valor === 'string') return valor || undefined;
+  if (Array.isArray(valor)) return textoQuery(valor[0]);
+  return undefined;
+}
+
+/** Escapa el nombre del archivo para caber en `Content-Disposition`. */
+function nombreDescarga(nombre: unknown): string {
+  const limpio = String(nombre ?? '')
+    .replace(/[\r\n"]/g, '')
+    .trim();
+  return limpio || 'factura-suministro.pdf';
+}
+
+router.get(
+  '/facturas-suministros',
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const tipo = textoQuery(req.query.tipo);
+      const linea = textoQuery(req.query.linea);
+      const desde = textoQuery(req.query.desde);
+      const hasta = textoQuery(req.query.hasta);
+      const estado = textoQuery(req.query.estado);
+
+      for (const [nombre, fecha] of [
+        ['desde', desde],
+        ['hasta', hasta],
+      ] as const) {
+        if (fecha && !FECHA_RE.test(fecha)) {
+          res.status(400).json({ error: `El parámetro ${nombre} debe ser YYYY-MM-DD` });
+          return;
+        }
+      }
+
+      const condiciones: string[] = [];
+      const params: unknown[] = [];
+
+      if (tipo) {
+        params.push(tipo);
+        condiciones.push(`f.tipo = $${params.length}`);
+      }
+      if (linea) {
+        const lineaId = Number(linea);
+        if (!Number.isInteger(lineaId) || lineaId <= 0) {
+          res.status(400).json({ error: 'El parámetro linea debe ser un id numérico' });
+          return;
+        }
+        params.push(lineaId);
+        condiciones.push(`f.linea_id = $${params.length}`);
+      }
+      if (desde) {
+        params.push(desde);
+        condiciones.push(`f.periodo_inicio >= $${params.length}`);
+      }
+      if (hasta) {
+        params.push(hasta);
+        condiciones.push(`f.periodo_inicio <= $${params.length}`);
+      }
+      if (estado) {
+        params.push(estado);
+        condiciones.push(`f.estado = $${params.length}`);
+      }
+
+      const where = condiciones.length ? `WHERE ${condiciones.join(' AND ')}` : '';
+
+      const result = await query(
+        `SELECT ${CAMPOS_FACTURA}
+         FROM facturas_suministro f
+         LEFT JOIN lineas_suministro l ON l.id = f.linea_id
+         ${where}
+         ORDER BY f.periodo_inicio DESC NULLS LAST, f.created_at DESC`,
+        params
+      );
+
+      res.json(result.rows);
+    } catch (err) {
+      logger.error(err, 'Facturas suministros list error');
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  }
+);
+
+// Declarado antes de `/:id` para que `resumen` no se interprete como un id.
+router.get(
+  '/facturas-suministros/resumen',
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const tipo = textoQuery(req.query.tipo) ?? '';
+      if (!tipo) {
+        res.status(400).json({ error: 'El parámetro tipo es obligatorio' });
+        return;
+      }
+
+      const result = await query(
+        `SELECT date_trunc('month', periodo_inicio) AS mes,
+                linea_id,
+                SUM(importe) AS importe,
+                SUM(consumo) AS consumo
+         FROM facturas_suministro
+         WHERE tipo = $1
+         GROUP BY 1, 2
+         ORDER BY 1`,
+        [tipo]
+      );
+
+      res.json(result.rows);
+    } catch (err) {
+      logger.error(err, 'Facturas suministros resumen error');
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  }
+);
+
+router.get(
+  '/facturas-suministros/:id',
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const id = String(req.params.id ?? '');
+      if (!UUID_RE.test(id)) {
+        res.status(404).json({ error: 'Factura no encontrada' });
+        return;
+      }
+
+      const result = await query(
+        `SELECT ${CAMPOS_FACTURA}, f.datos
+         FROM facturas_suministro f
+         LEFT JOIN lineas_suministro l ON l.id = f.linea_id
+         WHERE f.id = $1`,
+        [id]
+      );
+
+      if (result.rows.length === 0) {
+        res.status(404).json({ error: 'Factura no encontrada' });
+        return;
+      }
+
+      res.json(result.rows[0]);
+    } catch (err) {
+      logger.error(err, 'Facturas suministros detail error');
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  }
+);
+
+router.get(
+  '/facturas-suministros/:id/descargar',
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const id = String(req.params.id ?? '');
+
+      const result = await query(
+        'SELECT drive_file_id, nombre_archivo FROM facturas_suministro WHERE id = $1',
+        [id]
+      );
+
+      if (result.rows.length === 0) {
+        res.status(404).json({ error: 'Factura no encontrada' });
+        return;
+      }
+
+      const factura = result.rows[0];
+      if (!factura.drive_file_id) {
+        res.status(404).json({ error: 'Esta factura no tiene archivo adjunto' });
+        return;
+      }
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${nombreDescarga(factura.nombre_archivo)}"`
+      );
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+
+      facturasSuministrosDescargasTotal.inc({ client: clientFromRequest(req) });
+
+      const stream = await getPDFStream(factura.drive_file_id);
+      stream.pipe(res);
+    } catch (err) {
+      logger.error(err, 'Download factura suministro PDF error');
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Error al descargar el archivo' });
+      }
+    }
+  }
+);
+
+export default router;
