@@ -55,8 +55,74 @@ export async function uploadPDF(
   buffer: Buffer,
   fileName: string
 ): Promise<string> {
-  const drive = getDrive();
   const folderId = await ensureJuntasFolder();
+  return uploadPDFToFolder(buffer, fileName, folderId);
+}
+
+const folderPathCache = new Map<string, string>();
+
+function escapeDriveQueryValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+/**
+ * Busca (o crea) cada tramo de `ruta` colgando de `config.googleDriveFolderId`.
+ * Devuelve el id de la carpeta final y cachea cada tramo resuelto.
+ */
+export async function ensureFolderPath(ruta: string[]): Promise<string> {
+  const drive = getDrive();
+  const tramos = ruta.map((tramo) => tramo.trim()).filter((tramo) => tramo);
+  let parentId = config.googleDriveFolderId;
+
+  for (let i = 0; i < tramos.length; i++) {
+    const nombre = tramos[i];
+    const cacheKey = tramos.slice(0, i + 1).join('/');
+
+    const cached = folderPathCache.get(cacheKey);
+    if (cached) {
+      parentId = cached;
+      continue;
+    }
+
+    const existing = await drive.files.list({
+      q: `name='${escapeDriveQueryValue(nombre)}' and '${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+      fields: 'files(id)',
+    });
+
+    const foundId = existing.data.files?.[0]?.id;
+    if (foundId) {
+      parentId = foundId;
+    } else {
+      const created = await drive.files.create({
+        requestBody: {
+          name: nombre,
+          parents: [parentId],
+          mimeType: 'application/vnd.google-apps.folder',
+        },
+      });
+      const createdId = created.data.id;
+      if (!createdId) {
+        throw new Error('Google Drive no devolvio ID de carpeta');
+      }
+      parentId = createdId;
+      logger.info(
+        { folderId: createdId, name: nombre },
+        'Drive folder created'
+      );
+    }
+
+    folderPathCache.set(cacheKey, parentId);
+  }
+
+  return parentId;
+}
+
+async function uploadPDFToFolder(
+  buffer: Buffer,
+  fileName: string,
+  folderId: string
+): Promise<string> {
+  const drive = getDrive();
   const response = await drive.files.create({
     requestBody: {
       name: fileName,
@@ -71,8 +137,16 @@ export async function uploadPDF(
   if (!fileId) {
     throw new Error('Google Drive no devolvio ID de archivo');
   }
-  logger.info({ fileId, fileName }, 'PDF uploaded to Google Drive');
+  logger.info({ fileId, fileName, folderId }, 'PDF uploaded to Google Drive');
   return fileId;
+}
+
+export async function uploadFacturaPDF(
+  buffer: Buffer,
+  nombre: string,
+  carpetaId: string
+): Promise<string> {
+  return uploadPDFToFolder(buffer, nombre, carpetaId);
 }
 
 export async function getPDFStream(fileId: string): Promise<Readable> {
