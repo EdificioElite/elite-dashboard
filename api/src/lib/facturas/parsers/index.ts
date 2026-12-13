@@ -1,11 +1,12 @@
 import type { ParserFactura } from '../tipos';
 import { excomInternet } from './excom';
 
-const PARSERS: Record<string, ParserFactura> = {
-  [excomInternet.nombre]: excomInternet,
-};
+// `Map` en vez de un objeto literal: así `getParser('constructor')`,
+// `getParser('__proto__')` o `getParser('toString')` no devuelven propiedades
+// heredadas del prototipo, solo parsers registrados de verdad.
+const PARSERS = new Map<string, ParserFactura>([[excomInternet.nombre, excomInternet]]);
 
 /** Devuelve el parser registrado con ese nombre o `null` si no existe. */
 export function getParser(nombre: string): ParserFactura | null {
-  return PARSERS[nombre] ?? null;
+  return PARSERS.get(nombre) ?? null;
 }

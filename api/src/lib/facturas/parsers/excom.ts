@@ -3,7 +3,9 @@ import { extraerTextoPDF } from './texto';
 
 const RE_PERIODO =
   /periodo(?:\s+de\s+facturaci[oó]n)?\s*:\s*(\d{2}\/\d{2}\/\d{4})\s*[-–]\s*(\d{2}\/\d{2}\/\d{4})/i;
-const RE_IMPORTE = /importe\s+total\s*:\s*([\d.]+,\d{2})\s*€/i;
+// Tolera texto entre "importe total" y los dos puntos ("Importe total factura:"),
+// pero exige el símbolo `€` para no confundirlo con bases imponibles o IVA.
+const RE_IMPORTE = /importe\s+total(?:\s+[^\s:]+){0,3}\s*:\s*([\d.]+,\d{2})\s*€/i;
 
 /** Convierte `DD/MM/YYYY` a ISO (`YYYY-MM-DD`). */
 function iso(dmy: string): string {
