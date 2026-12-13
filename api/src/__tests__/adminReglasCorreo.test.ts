@@ -81,6 +81,16 @@ it('crea una regla válida y audita', async () => {
   expect(registrarAuditoria).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'regla.crear' }));
 });
 
+it('rechaza a directiva en la escritura', async () => {
+  const res = await request(app())
+    .post('/api/admin/reglas-correo')
+    .set('Authorization', `Bearer ${tokenDirectiva}`)
+    .send({ nombre: 'X', tipo: 'internet', proveedor: 'x', modo: 'adjunto', parser: 'excom-internet' });
+
+  expect(res.status).toBe(403);
+  expect(mockQuery).not.toHaveBeenCalled();
+});
+
 // --- Cobertura añadida ---
 
 describe('GET /api/admin/reglas-correo', () => {
@@ -100,6 +110,15 @@ describe('GET /api/admin/reglas-correo', () => {
     const sql = String(mockQuery.mock.calls[0][0]);
     expect(sql).toContain('FROM reglas_correo');
     expect(sql).toContain('ORDER BY prioridad');
+  });
+
+  it('rechaza a un usuario normal', async () => {
+    const res = await request(app())
+      .get('/api/admin/reglas-correo')
+      .set('Authorization', `Bearer ${tokenUsuario}`);
+
+    expect(res.status).toBe(403);
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 });
 
@@ -200,6 +219,20 @@ describe('PUT /api/admin/reglas-correo/:id', () => {
     expect((await contadorReglas()).editar).toBe((antes.editar ?? 0) + 1);
   });
 
+  it('edita una regla sembrada cuyo parser aún no está registrado', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [reglaExistente({ parser: 'iberdrola-electricidad' })] })
+      .mockResolvedValueOnce({ rows: [reglaExistente({ parser: 'iberdrola-electricidad', activa: false })] });
+
+    const res = await request(app())
+      .put('/api/admin/reglas-correo/1')
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({ activa: false });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ activa: false });
+  });
+
   it('devuelve 404 si la regla no existe', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [] });
 
@@ -252,6 +285,16 @@ describe('PUT /api/admin/reglas-correo/:id', () => {
 
     expect(res.status).toBe(403);
   });
+
+  it('rechaza a directiva en la escritura', async () => {
+    const res = await request(app())
+      .put('/api/admin/reglas-correo/1')
+      .set('Authorization', `Bearer ${tokenDirectiva}`)
+      .send({ activa: false });
+
+    expect(res.status).toBe(403);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
 });
 
 describe('DELETE /api/admin/reglas-correo/:id', () => {
@@ -279,6 +322,15 @@ describe('DELETE /api/admin/reglas-correo/:id', () => {
       .set('Authorization', `Bearer ${tokenAdmin}`);
 
     expect(res.status).toBe(404);
+  });
+
+  it('rechaza a directiva en la escritura', async () => {
+    const res = await request(app())
+      .delete('/api/admin/reglas-correo/1')
+      .set('Authorization', `Bearer ${tokenDirectiva}`);
+
+    expect(res.status).toBe(403);
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 });
 

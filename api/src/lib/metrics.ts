@@ -122,7 +122,7 @@ export const facturasSuministrosDescargasTotal = new Counter({
 
 export const adminReglasTotal = new Counter({
   name: 'dashboard_admin_reglas_total',
-  help: 'Total de acciones de admin sobre reglas y líneas de suministros',
+  help: 'Total de acciones de admin sobre reglas de correo',
   labelNames: ['action'],
 });
 

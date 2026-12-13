@@ -90,9 +90,10 @@ function textoOpcional(valor: unknown): string | null {
   return texto === '' ? null : texto;
 }
 
-function validarRegla(entrada: Record<string, unknown>):
-  | { valores: ValoresRegla }
-  | { error: string } {
+function validarRegla(
+  entrada: Record<string, unknown>,
+  opciones: { validarParser?: boolean } = {}
+): { valores: ValoresRegla } | { error: string } {
   const nombre = textoOpcional(entrada.nombre);
   if (!nombre) return { error: 'El nombre es obligatorio' };
   if (nombre.length > 80) return { error: 'El nombre no puede superar 80 caracteres' };
@@ -116,7 +117,10 @@ function validarRegla(entrada: Record<string, unknown>):
   const parser = textoOpcional(entrada.parser);
   if (!parser) return { error: 'El parser es obligatorio' };
   if (parser.length > 40) return { error: 'El parser no puede superar 40 caracteres' };
-  if (getParser(parser) === null) {
+  // En una edición parcial solo se valida el registro si el cuerpo trae
+  // `parser`. Las reglas sembradas pueden apuntar a parsers que aún no están
+  // desplegados (Task 15); eso no debe impedir activar/desactivar la regla.
+  if (opciones.validarParser !== false && getParser(parser) === null) {
     return { error: `El parser "${parser}" no existe` };
   }
 
@@ -290,7 +294,9 @@ router.put(
         prioridad: fusionar(body, 'prioridad', undefined, actual.prioridad),
       };
 
-      const validacion = validarRegla(entrada);
+      const validacion = validarRegla(entrada, {
+        validarParser: leer(body, 'parser') !== undefined,
+      });
       if ('error' in validacion) {
         res.status(400).json({ error: validacion.error });
         return;
