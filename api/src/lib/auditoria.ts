@@ -2,7 +2,7 @@ import { Request } from 'express';
 import { query } from '../db';
 import { logger } from './logger';
 
-export type AuditEntityType = 'usuario' | 'vecino' | 'junta';
+export type AuditEntityType = 'usuario' | 'vecino' | 'junta' | 'tarea';
 
 export interface EntradaAuditoria {
   action: string;

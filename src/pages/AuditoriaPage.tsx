@@ -33,9 +33,10 @@ const ACCIONES: Record<string, string> = {
   'junta.crear': 'Acta creada',
   'junta.actualizar': 'Acta actualizada',
   'junta.borrar': 'Acta eliminada',
+  'tarea.ejecutar': 'Tarea ejecutada manualmente',
 };
 
-const ENTIDADES = ['usuario', 'vecino', 'junta'];
+const ENTIDADES = ['usuario', 'vecino', 'junta', 'tarea'];
 
 const FILTROS_VACIOS = { action: '', entity_type: '', actor: '', desde: '', hasta: '' };
 const LIMIT = 50;

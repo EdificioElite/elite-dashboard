@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
 import Icon from '../components/Icon';
+import { useAuthStore } from '../store/auth';
+import { canManage } from '../lib/roles';
 
 type Estado = 'faltante' | 'desactualizado' | 'reset';
 type CampoReset = 'calor' | 'frio' | 'volumen' | 'acs';
@@ -163,6 +165,9 @@ export default function EstadoPage() {
   const [loading, setLoading] = useState(true);
   const [refrescando, setRefrescando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ejecutando, setEjecutando] = useState<string | null>(null);
+  const { user } = useAuthStore();
+  const puedeEjecutar = user ? canManage(user.role) : false;
 
   const cargar = useCallback(async () => {
     setRefrescando(true);
@@ -177,6 +182,20 @@ export default function EstadoPage() {
       setRefrescando(false);
     }
   }, []);
+
+  const ejecutar = async (nombre: string) => {
+    setEjecutando(nombre);
+    try {
+      await apiFetch<{ status: string }>(`/admin/tareas/${encodeURIComponent(nombre)}/ejecutar`, {
+        method: 'POST',
+      });
+      await cargar();
+    } catch (err: any) {
+      setError(err?.message || 'No se pudo lanzar la tarea');
+    } finally {
+      setEjecutando(null);
+    }
+  };
 
   useEffect(() => {
     cargar();
@@ -359,6 +378,7 @@ export default function EstadoPage() {
                         <th scope="col">Última ejecución</th>
                         <th scope="col">Duración</th>
                         <th scope="col">Estado</th>
+                        {puedeEjecutar && <th scope="col">Acciones</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -369,6 +389,19 @@ export default function EstadoPage() {
                           <td>{fechaLocal(tarea.ultimaEjecucion ?? tarea.ultimoIntento)}</td>
                           <td>{duracionTarea(tarea.duracionMs)}</td>
                           <td><ChipTarea tarea={tarea} /></td>
+                          {puedeEjecutar && (
+                            <td>
+                              <button
+                                type="button"
+                                onClick={() => ejecutar(tarea.nombre)}
+                                disabled={tarea.enCurso || ejecutando === tarea.nombre}
+                                className="rounded-lg border border-cocoa/15 px-2.5 py-1 text-[11px] font-medium text-cocoa/70 hover:text-cocoa disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                title={tarea.enCurso ? 'La tarea ya está en ejecución' : 'Ejecutar ahora'}
+                              >
+                                {tarea.enCurso ? 'En curso' : ejecutando === tarea.nombre ? 'Lanzando…' : 'Ejecutar'}
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
