@@ -119,4 +119,28 @@ export const docsTokensTotal = new Counter({
   labelNames: ['outcome'],
 });
 
+export const tareasEjecucionesTotal = new Counter({
+  name: 'dashboard_tareas_ejecuciones_total',
+  help: 'Total de ejecuciones de tareas programadas',
+  labelNames: ['job', 'outcome'],
+});
+
+export const tareasUltimaEjecucionTimestamp = new Gauge({
+  name: 'dashboard_tareas_ultima_ejecucion_timestamp_seconds',
+  help: 'Epoch (segundos) de la última ejecución de la tarea',
+  labelNames: ['job'],
+});
+
+export const tareasDuracionSegundos = new Gauge({
+  name: 'dashboard_tareas_duracion_segundos',
+  help: 'Duración de la última ejecución de la tarea',
+  labelNames: ['job'],
+});
+
+export const tareasEnCurso = new Gauge({
+  name: 'dashboard_tareas_en_curso',
+  help: '1 mientras la tarea está en ejecución',
+  labelNames: ['job'],
+});
+
 export { register };
