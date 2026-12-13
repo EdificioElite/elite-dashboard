@@ -1,6 +1,5 @@
 import { Planificador } from './scheduler';
 import { sincronizarConsumoElectrico } from './datadis';
-import { ingestarFacturas } from './facturas/ingesta';
 
 export interface TareasDeps {
   schedulerEnabled: boolean;
@@ -31,7 +30,13 @@ export function registrarTareas(planificador: Planificador, deps: TareasDeps): v
     planificador.registrarTarea({
       nombre: 'facturas-email',
       expresion: '5 * * * *',
-      handler: deps.handlerFacturas ?? (async () => { await ingestarFacturas(); }),
+      // Import dinámico: `ingesta.ts` arrastra googleapis, imapflow y
+      // pdf-parse. Cargarlos al arrancar penaliza los despliegues sin IMAP
+      // (o con el planificador apagado), que no ejecutan esta tarea nunca.
+      handler: deps.handlerFacturas ?? (async () => {
+        const { ingestarFacturas } = await import('./facturas/ingesta');
+        await ingestarFacturas();
+      }),
     });
   }
 }
