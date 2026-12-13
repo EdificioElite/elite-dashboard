@@ -7,6 +7,7 @@ import {
   actualizarSincronizacion,
   cargarLineas,
   marcarEmail,
+  obtenerDriveFileId,
 } from '../lib/facturas/repositorio';
 
 const mockQuery = query as ReturnType<typeof vi.fn>;
@@ -106,6 +107,51 @@ describe('existeEmail', () => {
   it('devuelve false si no hay filas', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [] });
     expect(await existeEmail('<c@d>')).toBe(false);
+  });
+
+  it('trata procesado e ignorado como estados terminales', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ existe: true }] });
+
+    expect(await existeEmail('<a@b>')).toBe(true);
+    const sql = mockQuery.mock.calls[0][0];
+    expect(sql).toContain("estado IN ('procesado', 'ignorado')");
+  });
+
+  it('reintenta un error con menos de 3 intentos', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ existe: false }] });
+
+    expect(await existeEmail('<a@b>')).toBe(false);
+    const sql = mockQuery.mock.calls[0][0];
+    expect(sql).toContain("estado = 'error' AND intentos >= 3");
+  });
+
+  it('deja de reintentar un error que ya agotó los 3 intentos', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ existe: true }] });
+
+    expect(await existeEmail('<a@b>')).toBe(true);
+    expect(mockQuery.mock.calls[0][0]).toContain('intentos >= 3');
+  });
+});
+
+describe('obtenerDriveFileId', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('devuelve el PDF ya archivado para la clave', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ drive_file_id: 'pdf-1' }] });
+
+    expect(await obtenerDriveFileId('internet:2026-12')).toBe('pdf-1');
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(sql).toContain('drive_file_id');
+    expect(sql).toContain('FROM facturas_suministro');
+    expect(params).toEqual(['internet:2026-12']);
+  });
+
+  it('devuelve null si la factura no existe o no tiene PDF', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    expect(await obtenerDriveFileId('internet:2026-12')).toBeNull();
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ drive_file_id: null }] });
+    expect(await obtenerDriveFileId('internet:2026-12')).toBeNull();
   });
 });
 

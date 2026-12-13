@@ -113,15 +113,37 @@ export async function cargarLineas(): Promise<LineaSuministro[]> {
   }));
 }
 
+/**
+ * Indica si el correo ya está resuelto y no debe reintentarse: lo están los
+ * estados terminales (`procesado`, `ignorado`) y un `error` que ya agotó los
+ * intentos. Un `error` con menos de 3 intentos devuelve `false` para que la
+ * siguiente pasada lo reintente.
+ */
 export async function existeEmail(messageId: string): Promise<boolean> {
   const { rows } = await query(
     `SELECT EXISTS (
-       SELECT 1 FROM emails_procesados WHERE message_id = $1
+       SELECT 1 FROM emails_procesados
+        WHERE message_id = $1
+          AND (
+            estado IN ('procesado', 'ignorado')
+            OR (estado = 'error' AND intentos >= 3)
+          )
      ) AS existe`,
     [messageId],
   );
 
   return rows[0]?.existe === true;
+}
+
+/** Devuelve el `drive_file_id` ya archivado para una factura, si lo hay. */
+export async function obtenerDriveFileId(clave: string): Promise<string | null> {
+  const { rows } = await query(
+    'SELECT drive_file_id FROM facturas_suministro WHERE clave = $1',
+    [clave],
+  );
+
+  const fileId = rows[0]?.drive_file_id;
+  return typeof fileId === 'string' && fileId !== '' ? fileId : null;
 }
 
 export async function upsertFactura(fila: FilaFactura): Promise<void> {

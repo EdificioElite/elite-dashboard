@@ -2,8 +2,11 @@ import { beforeEach, describe, it, expect, vi } from 'vitest';
 
 // El test inyecta `extraerPDFs`, así que el contenido del PDF es un stub
 // (`%PDF`) que `pdf-parse` no sabe leer. Igual que IMAP, Drive y Postgres, el
-// registro de parsers se sustituye por un fake para probar solo el pipeline.
+// registro de parsers se sustituye por un fake configurable para probar solo
+// el pipeline (incluidos parser desconocido y parser que lanza).
 const parserFake = vi.hoisted(() => ({
+  modo: 'ok' as 'ok' | 'desconocido' | 'error',
+  llamadas: [] as string[],
   datos: {
     numeroFactura: null as string | null,
     referencia: null as string | null,
@@ -19,12 +22,20 @@ const parserFake = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/facturas/parsers', () => ({
-  getParser: () => ({
-    nombre: 'fake',
-    parse: async () => ({ ...parserFake.datos }),
+  getParser: vi.fn((nombre: string) => {
+    parserFake.llamadas.push(nombre);
+    if (parserFake.modo === 'desconocido') return null;
+    return {
+      nombre,
+      parse: async () => {
+        if (parserFake.modo === 'error') throw new Error('PDF roto');
+        return { ...parserFake.datos };
+      },
+    };
   }),
 }));
 
+import { getParser } from '../lib/facturas/parsers';
 import { construirClave, construirNombreArchivo, ingestarFacturas } from '../lib/facturas/ingesta';
 
 const regla = {
@@ -45,6 +56,7 @@ const deps = (over: any = {}) => ({
   extraerPDFs: vi.fn(async () => [{ nombre: 'factura.pdf', contenido: Buffer.from('%PDF') }]),
   subirPDF: vi.fn(async () => 'pdf-1'),
   upsertFactura: vi.fn(async () => {}),
+  obtenerDriveFileId: vi.fn(async () => null),
   marcarEmail: vi.fn(async () => {}),
   actualizarSincronizacion: vi.fn(async () => {}),
   existeEmail: vi.fn(async () => false),
@@ -53,6 +65,8 @@ const deps = (over: any = {}) => ({
 });
 
 beforeEach(() => {
+  parserFake.modo = 'ok';
+  parserFake.llamadas = [];
   parserFake.datos = {
     numeroFactura: null,
     referencia: null,
@@ -77,6 +91,7 @@ describe('ingestarFacturas', () => {
       clave: 'internet:2026-12', tipo: 'internet', importe: 59.9, estado: 'procesada',
     }));
     expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ messageId: '<a@b>', estado: 'procesado' }));
+    expect(getParser).toHaveBeenCalledWith('excom-internet');
   });
 
   it('salta un correo ya procesado', async () => {
@@ -103,6 +118,69 @@ describe('ingestarFacturas', () => {
     const res = await ingestarFacturas(d);
     expect(res.errores).toBe(1);
     expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ estado: 'error' }));
+  });
+
+  it('no aborta la pasada si falla un correo y sigue con el siguiente', async () => {
+    const cerrar = vi.fn(async () => {});
+    const d = deps({
+      crearImap: vi.fn(async () => ({
+        buscar: vi.fn(async () => [
+          { uid: 1, messageId: '<a@b>', remitente: 'facturas@excom.es', asunto: 'Factura', fecha: new Date('2026-12-02'), uidValidity: 1n, carpeta: 'INBOX' },
+          { uid: 2, messageId: '<c@d>', remitente: 'facturas@excom.es', asunto: 'Factura', fecha: new Date('2026-12-03'), uidValidity: 1n, carpeta: 'INBOX' },
+        ]),
+        descargar: vi.fn(async () => ({ text: null, html: null, attachments: [] })),
+        cerrar,
+      })),
+      existeEmail: vi.fn(async (messageId: string) => {
+        if (messageId === '<a@b>') throw new Error('DB caída');
+        return false;
+      }),
+    });
+
+    const res = await ingestarFacturas(d);
+
+    expect(res.errores).toBe(1);
+    expect(res.facturas).toBe(1);
+    expect(d.marcarEmail).toHaveBeenCalledTimes(2);
+    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ messageId: '<a@b>', estado: 'error' }));
+    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ messageId: '<c@d>', estado: 'procesado' }));
+    expect(cerrar).toHaveBeenCalledTimes(1);
+  });
+
+  it('reutiliza el PDF ya archivado y no lo vuelve a subir a Drive', async () => {
+    const d = deps({ obtenerDriveFileId: vi.fn(async () => 'pdf-existente') });
+    const res = await ingestarFacturas(d);
+    expect(res.facturas).toBe(1);
+    expect(d.obtenerDriveFileId).toHaveBeenCalledWith('internet:2026-12');
+    expect(d.subirPDF).not.toHaveBeenCalled();
+    expect(d.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({
+      clave: 'internet:2026-12', driveFileId: 'pdf-existente',
+    }));
+  });
+
+  it('marca error si la regla apunta a un parser desconocido', async () => {
+    parserFake.modo = 'desconocido';
+    const d = deps();
+    const res = await ingestarFacturas(d);
+    expect(res.errores).toBe(1);
+    expect(res.facturas).toBe(0);
+    expect(d.subirPDF).not.toHaveBeenCalled();
+    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({
+      estado: 'error', motivo: 'Parser desconocido: excom-internet',
+    }));
+    expect(getParser).toHaveBeenCalledWith('excom-internet');
+  });
+
+  it('marca error si el parser no puede leer el PDF', async () => {
+    parserFake.modo = 'error';
+    const d = deps();
+    const res = await ingestarFacturas(d);
+    expect(res.errores).toBe(1);
+    expect(res.facturas).toBe(0);
+    expect(d.subirPDF).not.toHaveBeenCalled();
+    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({
+      estado: 'error', motivo: 'PDF roto',
+    }));
   });
 
   it('construye la clave y el nombre del PDF', () => {

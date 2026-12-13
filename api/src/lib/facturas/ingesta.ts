@@ -13,6 +13,7 @@ import {
   cargarReglas,
   existeEmail,
   marcarEmail,
+  obtenerDriveFileId,
   upsertFactura,
 } from './repositorio';
 import type { EmailProcesado, FilaFactura } from './repositorio';
@@ -67,6 +68,7 @@ export interface IngestaDeps {
     carpeta: string,
   ) => Promise<string>;
   upsertFactura: (fila: FilaFactura) => Promise<void>;
+  obtenerDriveFileId: (clave: string) => Promise<string | null>;
   marcarEmail: (fila: EmailProcesado) => Promise<void>;
   actualizarSincronizacion: (reglaId: number, fecha: Date) => Promise<void>;
   existeEmail: (messageId: string) => Promise<boolean>;
@@ -212,6 +214,7 @@ function depsPorDefecto(over: Partial<IngestaDeps>): IngestaDeps {
       extraerPDFsPorDefecto(regla, crudo, remitente, maxPdfMb, fetchFn),
     subirPDF: subirPDFPorDefecto,
     upsertFactura,
+    obtenerDriveFileId,
     marcarEmail,
     actualizarSincronizacion,
     existeEmail,
@@ -290,7 +293,11 @@ async function procesarPDF(
     messageId: mensaje.messageId,
   });
   const carpeta = linea?.carpetaDrive ?? regla.tipo;
-  const driveFileId = await deps.subirPDF(pdf.contenido, nombreArchivo, carpeta);
+  // Reutiliza el PDF ya archivado si esta factura se registró en una pasada
+  // anterior: un correo reintentado no debe duplicar ficheros en Drive.
+  const driveFileId =
+    (await deps.obtenerDriveFileId(clave)) ??
+    (await deps.subirPDF(pdf.contenido, nombreArchivo, carpeta));
 
   const estado =
     datos.confianza === 'alta' && linea !== null ? 'procesada' : 'revisar';
@@ -328,7 +335,9 @@ async function procesarPDF(
  * Recorre los correos de facturas pendientes: elige regla, extrae los PDFs,
  * los archiva en Drive y registra cada factura en `facturas_suministro`.
  * La idempotencia la lleva `emails_procesados.message_id`; un correo que falla
- * se marca `error` y la pasada sigue con el siguiente.
+ * se marca `error` y la pasada sigue con el siguiente. `existeEmail` solo da
+ * por resuelto un `error` que agotó sus reintentos, y antes de subir se
+ * reutiliza el `drive_file_id` ya archivado para la misma clave.
  *
  * Todos los colaboradores (IMAP, Drive, Postgres) son inyectables para poder
  * probar el pipeline sin conexiones reales.
@@ -359,32 +368,34 @@ export async function ingestarFacturas(
     resultado.correos = mensajes.length;
 
     for (const mensaje of mensajes) {
-      if (await deps.existeEmail(mensaje.messageId)) {
-        logger.debug(
-          { messageId: mensaje.messageId, resultado: 'saltado' },
-          'Correo de facturas ya procesado',
-        );
-        continue;
-      }
-
-      const regla = elegirRegla(reglas, mensaje);
-      if (!regla) {
-        await deps.marcarEmail({
-          messageId: mensaje.messageId,
-          fechaCorreo: mensaje.fecha,
-          remitente: mensaje.remitente,
-          asunto: mensaje.asunto,
-          estado: 'ignorado',
-          motivo: 'sin regla',
-        });
-        logger.info(
-          { messageId: mensaje.messageId, resultado: 'ignorado' },
-          'Correo sin regla de facturas',
-        );
-        continue;
-      }
+      let regla: ReglaCorreo | null = null;
 
       try {
+        if (await deps.existeEmail(mensaje.messageId)) {
+          logger.debug(
+            { messageId: mensaje.messageId, resultado: 'saltado' },
+            'Correo de facturas ya procesado',
+          );
+          continue;
+        }
+
+        regla = elegirRegla(reglas, mensaje);
+        if (!regla) {
+          await deps.marcarEmail({
+            messageId: mensaje.messageId,
+            fechaCorreo: mensaje.fecha,
+            remitente: mensaje.remitente,
+            asunto: mensaje.asunto,
+            estado: 'ignorado',
+            motivo: 'sin regla',
+          });
+          logger.info(
+            { messageId: mensaje.messageId, resultado: 'ignorado' },
+            'Correo sin regla de facturas',
+          );
+          continue;
+        }
+
         const crudo = await imap.descargar(mensaje.uid);
         const pdfs = await deps.extraerPDFs(regla, crudo, mensaje.remitente);
 
@@ -439,8 +450,8 @@ export async function ingestarFacturas(
         logger.error(
           {
             messageId: mensaje.messageId,
-            reglaId: regla.id,
-            proveedor: regla.proveedor,
+            reglaId: regla?.id ?? null,
+            proveedor: regla?.proveedor,
             resultado: 'error',
             motivo,
           },
@@ -450,7 +461,7 @@ export async function ingestarFacturas(
         try {
           await deps.marcarEmail({
             messageId: mensaje.messageId,
-            reglaId: regla.id,
+            reglaId: regla?.id ?? null,
             fechaCorreo: mensaje.fecha,
             remitente: mensaje.remitente,
             asunto: mensaje.asunto,
