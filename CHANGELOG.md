@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.28.0...v1.29.0) (2026-12-13)
+
+
+### Features
+
+* Datadis en la API y página de Electricidad (R-07) ([#271](https://github.com/EdificioElite/elite-dashboard/issues/271)) ([0d8bead](https://github.com/EdificioElite/elite-dashboard/commit/0d8beada529c2d402bfc688a17e015c2d6266d35))
+
 ## [1.28.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.27.0...v1.28.0) (2026-12-13)
 
 
