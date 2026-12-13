@@ -53,6 +53,16 @@ node -e "
   run().catch(e => { console.error(e); process.exit(1); });
 "
 
+echo "Running electricidad seed..."
+node -e "
+  const { Pool } = require('pg');
+  const fs = require('fs');
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  pool.query(fs.readFileSync('/app/init/03-seed-electricidad.sql', 'utf-8'))
+    .then(() => { console.log('Electricidad seed complete'); return pool.end(); })
+    .catch(e => { console.error(e); process.exit(1); });
+"
+
 echo "Running user seed..."
 node -e "
   const { Pool } = require('pg');

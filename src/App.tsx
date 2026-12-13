@@ -9,6 +9,7 @@ import VecinosPage from './pages/VecinosPage';
 import UsuariosPage from './pages/UsuariosPage';
 import AdminAerotermiaPage from './pages/AdminAerotermiaPage';
 import EstadoPage from './pages/EstadoPage';
+import ElectricidadPage from './pages/ElectricidadPage';
 import AuditoriaPage from './pages/AuditoriaPage';
 import JuntasGeneralesPage from './pages/JuntasGeneralesPage';
 import ContactosPage from './pages/ContactosPage';
@@ -105,6 +106,7 @@ export default function App() {
           <Route path="/inicio" element={<ProtectedRoute><AuthLayout><InicioPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/aerotermia" element={<ProtectedRoute><AuthLayout><DashboardPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/dashboard" element={<Navigate to="/aerotermia" replace />} />
+          <Route path="/electricidad" element={<ProtectedRoute><AuthLayout><ElectricidadPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/juntas" element={<ProtectedRoute><AuthLayout><JuntasGeneralesPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/contactos" element={<ProtectedRoute><AuthLayout><ContactosPage /></AuthLayout></ProtectedRoute>} />
 

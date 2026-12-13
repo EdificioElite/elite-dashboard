@@ -5,36 +5,47 @@ vi.mock('dotenv', () => ({
   config: () => ({ parsed: {} }),
 }));
 
-const originalNodeEnv = process.env.NODE_ENV;
-const originalJwtSecret = process.env.JWT_SECRET;
-const originalContadoresUser = process.env.CONTADORES_INGEST_USER;
-const originalContadoresPassword = process.env.CONTADORES_INGEST_PASSWORD;
-const originalDocsJwtSecret = process.env.DOCS_JWT_SECRET;
+const original = {
+  NODE_ENV: process.env.NODE_ENV,
+  JWT_SECRET: process.env.JWT_SECRET,
+  CONTADORES_INGEST_USER: process.env.CONTADORES_INGEST_USER,
+  CONTADORES_INGEST_PASSWORD: process.env.CONTADORES_INGEST_PASSWORD,
+  DOCS_JWT_SECRET: process.env.DOCS_JWT_SECRET,
+  SCHEDULER_ENABLED: process.env.SCHEDULER_ENABLED,
+  DATADIS_USER: process.env.DATADIS_USER,
+  DATADIS_PASSWORD: process.env.DATADIS_PASSWORD,
+  DATADIS_BASE_URL: process.env.DATADIS_BASE_URL,
+};
 
-function restoreEnv(name: string, original: string | undefined) {
-  if (original === undefined) {
-    delete process.env[name];
-  } else {
-    process.env[name] = original;
-  }
+function restoreEnv(name: keyof typeof original, value: string | undefined) {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
+
+function baseProduccion() {
+  process.env.NODE_ENV = 'production';
+  process.env.JWT_SECRET = 'a'.repeat(32);
+  process.env.CONTADORES_INGEST_USER = 'cme3100user';
+  process.env.CONTADORES_INGEST_PASSWORD = 'secret';
+  process.env.DOCS_JWT_SECRET = 'd'.repeat(32);
+  process.env.SCHEDULER_ENABLED = 'true';
+  process.env.DATADIS_USER = 'usuario';
+  process.env.DATADIS_PASSWORD = 'secreto';
+  process.env.DATADIS_BASE_URL = 'https://datadis.es';
 }
 
 describe('validateConfig', () => {
   beforeEach(() => {
     vi.resetModules();
-    delete process.env.NODE_ENV;
-    delete process.env.JWT_SECRET;
-    delete process.env.CONTADORES_INGEST_USER;
-    delete process.env.CONTADORES_INGEST_PASSWORD;
-    delete process.env.DOCS_JWT_SECRET;
+    for (const name of Object.keys(original) as Array<keyof typeof original>) {
+      delete process.env[name];
+    }
   });
 
   afterEach(() => {
-    restoreEnv('NODE_ENV', originalNodeEnv);
-    restoreEnv('JWT_SECRET', originalJwtSecret);
-    restoreEnv('CONTADORES_INGEST_USER', originalContadoresUser);
-    restoreEnv('CONTADORES_INGEST_PASSWORD', originalContadoresPassword);
-    restoreEnv('DOCS_JWT_SECRET', originalDocsJwtSecret);
+    for (const name of Object.keys(original) as Array<keyof typeof original>) {
+      restoreEnv(name, original[name]);
+    }
     vi.resetModules();
   });
 
@@ -57,12 +68,8 @@ describe('validateConfig', () => {
     expect(() => validateConfig()).toThrow(/al menos 32 caracteres/);
   });
 
-  it('no lanza con un JWT_SECRET válido en producción', async () => {
-    process.env.NODE_ENV = 'production';
-    process.env.JWT_SECRET = 'a'.repeat(32);
-    process.env.CONTADORES_INGEST_USER = 'cme3100user';
-    process.env.CONTADORES_INGEST_PASSWORD = 'secret';
-    process.env.DOCS_JWT_SECRET = 'd'.repeat(32);
+  it('no lanza con una configuración de producción válida', async () => {
+    baseProduccion();
     const { validateConfig } = await import('../config');
     expect(() => validateConfig()).not.toThrow();
   });
@@ -91,5 +98,19 @@ describe('validateConfig', () => {
     process.env.JWT_SECRET = 'a'.repeat(32);
     const { validateConfig } = await import('../config');
     expect(() => validateConfig()).toThrow(/CONTADORES_INGEST_USER/);
+  });
+
+  it('rechaza un DATADIS_BASE_URL que no es Datadis en producción', async () => {
+    baseProduccion();
+    process.env.DATADIS_BASE_URL = 'http://mock-datadis:4010';
+    const { validateConfig } = await import('../config');
+    expect(() => validateConfig()).toThrow(/DATADIS_BASE_URL/);
+  });
+
+  it('exige credenciales de Datadis con el planificador activo', async () => {
+    baseProduccion();
+    delete process.env.DATADIS_USER;
+    const { validateConfig } = await import('../config');
+    expect(() => validateConfig()).toThrow(/DATADIS_USER/);
   });
 });
