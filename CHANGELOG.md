@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.29.0...v1.30.0) (2026-12-13)
+
+
+### Features
+
+* **web:** selector de fechas de electricidad como Aerotermia ([#273](https://github.com/EdificioElite/elite-dashboard/issues/273)) ([eb1bdbd](https://github.com/EdificioElite/elite-dashboard/commit/eb1bdbd7363e769010fa54e0702c4dfe38392944))
+
 ## [1.29.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.28.0...v1.29.0) (2026-12-13)
 
 
