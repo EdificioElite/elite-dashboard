@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.27.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.26.0...v1.27.0) (2026-12-13)
+
+
+### Features
+
+* planificador de tareas en la API (R-05) ([#267](https://github.com/EdificioElite/elite-dashboard/issues/267)) ([d381b63](https://github.com/EdificioElite/elite-dashboard/commit/d381b6310bb98bd0732887267785d5038ef3c091))
+
 ## [1.26.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.25.0...v1.26.0) (2026-12-13)
 
 
