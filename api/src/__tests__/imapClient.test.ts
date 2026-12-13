@@ -7,6 +7,8 @@ const mockClient = {
   fetch: vi.fn(),
   fetchOne: vi.fn(),
   logout: vi.fn(),
+  on: vi.fn(),
+  usable: true,
   mailbox: { uidValidity: 1n },
 };
 
@@ -21,12 +23,20 @@ vi.mock('../config', () => ({
   },
 }));
 
+vi.mock('../lib/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
 import { crearClienteImap } from '../lib/imapClient';
+import { logger } from '../lib/logger';
 
 describe('imapClient', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockClient.usable = true;
+  });
 
-  it('abre el buzón en solo lectura y busca por fecha', async () => {
+  it('abre el buzón en solo lectura y busca por fecha con UIDs', async () => {
     mockClient.getMailboxLock.mockResolvedValue({ release: vi.fn() });
     mockClient.search.mockResolvedValue([10, 11]);
     mockClient.fetch.mockReturnValue((async function* () {
@@ -38,19 +48,20 @@ describe('imapClient', () => {
     const mensajes = await cliente.buscar(new Date('2026-11-01'));
 
     expect(mockClient.getMailboxLock).toHaveBeenCalledWith('[Gmail]/All Mail', { readOnly: true });
-    expect(mockClient.search).toHaveBeenCalledWith({ since: new Date('2026-11-01') });
+    expect(mockClient.search).toHaveBeenCalledWith({ since: new Date('2026-11-01') }, { uid: true });
+    expect(mockClient.fetch).toHaveBeenCalledWith([10, 11], { envelope: true }, { uid: true });
     expect(mensajes).toEqual([
       { uid: 10, uidValidity: 1n, carpeta: '[Gmail]/All Mail', messageId: '<a@b>', remitente: 'f@iberdrola.es', asunto: 'Factura', fecha: new Date('2026-12-01') },
       { uid: 11, uidValidity: 1n, carpeta: '[Gmail]/All Mail', messageId: '<c@d>', remitente: 'f@iberdrola.es', asunto: 'Factura 2', fecha: new Date('2026-12-02') },
     ]);
   });
 
-  it('descarga y parsea un mensaje', async () => {
+  it('descarga y parsea un mensaje por UID', async () => {
     mockClient.fetchOne.mockResolvedValue({ source: Buffer.from('MIME...') });
     const cliente = await crearClienteImap();
     const mensaje = await cliente.descargar(10);
     expect(mensaje).toHaveProperty('attachments');
-    expect(mockClient.fetchOne).toHaveBeenCalledWith(10, { source: true });
+    expect(mockClient.fetchOne).toHaveBeenCalledWith(10, { source: true }, { uid: true });
   });
 
   it('usa imap:<uidValidity>:<uid> cuando el mensaje no trae Message-ID', async () => {
@@ -98,5 +109,34 @@ describe('imapClient', () => {
     expect(mensaje.attachments).toEqual([
       { nombre: 'factura.pdf', tipo: 'application/pdf', contenido: Buffer.from('%PDF-1.4') },
     ]);
+  });
+
+  it('registra un listener de error que loguea y no relanza', async () => {
+    await crearClienteImap();
+
+    expect(mockClient.on).toHaveBeenCalledWith('error', expect.any(Function));
+
+    const registro = mockClient.on.mock.calls.find((llamada) => llamada[0] === 'error');
+    const manejador = registro?.[1] as (err: Error) => void;
+    const err = new Error('conexión IMAP perdida');
+
+    expect(() => manejador(err)).not.toThrow();
+    expect(logger.error).toHaveBeenCalledWith(
+      { err, operacion: 'imap' },
+      expect.any(String),
+    );
+  });
+
+  it('cierra la sesión con logout si la conexión sigue usable', async () => {
+    const cliente = await crearClienteImap();
+    await cliente.cerrar();
+    expect(mockClient.logout).toHaveBeenCalledTimes(1);
+  });
+
+  it('no llama a logout si la conexión ya no es usable', async () => {
+    mockClient.usable = false;
+    const cliente = await crearClienteImap();
+    await expect(cliente.cerrar()).resolves.toBeUndefined();
+    expect(mockClient.logout).not.toHaveBeenCalled();
   });
 });
