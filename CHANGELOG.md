@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.28.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.27.0...v1.28.0) (2026-12-13)
+
+
+### Features
+
+* **web:** mostrar tareas programadas en el panel de estado ([#269](https://github.com/EdificioElite/elite-dashboard/issues/269)) ([39b3a71](https://github.com/EdificioElite/elite-dashboard/commit/39b3a71c46623cb55f2b19ae3cac8e90a8a2b371))
+
 ## [1.27.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.26.0...v1.27.0) (2026-12-13)
 
 
