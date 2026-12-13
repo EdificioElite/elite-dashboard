@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import EstadoPage from '../pages/EstadoPage';
@@ -18,6 +18,8 @@ const foto = (over: any = {}) => ({
     { piso: '1B', device_identification: 'B', serial_number: '2', ultimaLectura: null, desfaseRelojMin: null, relojContador: null, estados: ['faltante'], resets: [] },
     { piso: '1C', device_identification: 'C', serial_number: '3', ultimaLectura: new Date().toISOString(), desfaseRelojMin: 5, relojContador: '2026-12-12T23:40:00', estados: [], resets: [] },
   ],
+  tareas: [],
+  scheduler: { enabled: true, timezone: 'Europe/Madrid' },
   ...over,
 });
 
@@ -36,10 +38,33 @@ describe('EstadoPage', () => {
     expect(screen.getByText('12/12/2026, 23:41')).toBeInTheDocument();
     expect(screen.getByText('12/12/2026, 23:40')).toBeInTheDocument();
     expect(screen.getByText(/hora local de Madrid/i)).toBeInTheDocument();
+    expect(screen.getByText('No hay tareas programadas todavía.')).toBeInTheDocument();
     const ok = screen.getByText('OK');
     expect(ok.className).toContain('text-cream');
     const verde = screen.getByText('+5 min');
     expect(verde.style.color).toBe('var(--sage)');
+  });
+
+  it('muestra las tareas programadas y su última ejecución', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(foto({
+      tareas: [{
+        nombre: 'datadis-consumo',
+        expresion: '0 6 * * *',
+        ultimaEjecucion: '2026-12-13T05:00:00.000Z',
+        ultimoIntento: '2026-12-13T05:00:00.000Z',
+        duracionMs: 1500,
+        ultimoOutcome: 'success',
+        enCurso: false,
+        ultimoError: null,
+      }],
+    }));
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('datadis-consumo')).toBeInTheDocument());
+
+    const tabla = screen.getByRole('table', { name: /tareas programadas/i });
+    expect(within(tabla).getByText('0 6 * * *')).toBeInTheDocument();
+    expect(within(tabla).getByText('1.5 s')).toBeInTheDocument();
+    expect(within(tabla).getByText('OK')).toBeInTheDocument();
   });
 
   it('muestra el aviso si la ingesta está parada', async () => {

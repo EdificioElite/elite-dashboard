@@ -68,6 +68,8 @@ describe('GET /api/admin/estado', () => {
     expect(res.body.contadores[res.body.contadores.length - 1].piso).toBe('1D');
     expect(res.body.version).toBe('dev');
     expect(res.body.umbrales).toEqual({ faltanteMin: 15, desactualizadoMin: 120, paradaMin: 30 });
+    expect(res.body.tareas).toEqual([]);
+    expect(res.body.scheduler).toEqual({ enabled: true, timezone: 'Europe/Madrid' });
     expect(String(mockQuery.mock.calls[1][0])).toContain("AT TIME ZONE 'Europe/Madrid'");
   });
 

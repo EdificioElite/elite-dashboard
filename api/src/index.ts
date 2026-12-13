@@ -1,12 +1,11 @@
 import { config, validateConfig } from './config';
 import { logger } from './lib/logger';
 import { createApp } from './app';
-import { crearPlanificador } from './lib/scheduler';
+import { planificador } from './lib/scheduler';
 
 validateConfig();
 
 const app = createApp();
-const planificador = crearPlanificador();
 
 const server = app.listen(config.port, () => {
   logger.info({ port: config.port }, 'API running');
