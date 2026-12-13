@@ -10,6 +10,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: 'Usuarios', path: '/admin/usuarios' },
   { label: 'Aerotermia', path: '/admin/aerotermia' },
   { label: 'Estado', path: '/admin/estado' },
+  { label: 'Auditoría', path: '/admin/auditoria' },
   { label: 'Documentación', path: '/docs', external: true },
 ];
 

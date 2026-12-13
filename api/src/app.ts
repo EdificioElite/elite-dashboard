@@ -9,6 +9,7 @@ import consumosRoutes from './routes/consumos';
 import facturasRoutes from './routes/facturas';
 import adminRoutes from './routes/admin';
 import adminAerotermiaRoutes from './routes/adminAerotermia';
+import auditoriaRoutes from './routes/auditoria';
 import juntasRoutes from './routes/juntas';
 import contadoresRoutes from './routes/contadores';
 import estadoRoutes from './routes/estado';
@@ -43,6 +44,7 @@ export function createApp() {
   app.use('/api', facturasRoutes);
   app.use('/api', adminRoutes);
   app.use('/api', adminAerotermiaRoutes);
+  app.use('/api', auditoriaRoutes);
   app.use('/api', juntasRoutes);
   app.use('/api', contadoresRoutes);
   app.use('/api', estadoRoutes);
