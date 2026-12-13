@@ -598,10 +598,11 @@ falle. Sin ellas, al archivar n8n se pierde el aviso de Uptime Kuma.
 
 - API: nueva versión (release-please), tag en
   `elite-portainer-compose/dashboards/docker-compose.yml`.
-- **Primero** añadir `DATADIS_USER` y `DATADIS_PASSWORD` al entorno del stack
-  en Portainer; **después** cambiar el tag. La API no arranca sin ellas con el
-  planificador activo: desplegar la imagen antes deja el contenedor en
-  crash-loop y tumba toda la API, no solo la electricidad.
+- **Primero** mergear la PR de `portainer-compose` que trae `DATADIS_USER` y
+  `DATADIS_PASSWORD` en el compose de producción; **después** cambiar el tag.
+  La API no arranca sin ellas con el planificador activo: desplegar la imagen
+  antes deja el contenedor en crash-loop y tumba toda la API, no solo la
+  electricidad.
 - Dev: nuevo servicio `mock-datadis` en `dashboards/docker-compose.dev.yml` y
   `DATADIS_BASE_URL=http://mock-datadis:4010` con credenciales dummy en la API
   dev.
