@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.31.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.30.0...v1.31.0) (2026-12-13)
+
+
+### Features
+
+* ejecución manual de tareas desde el panel de estado ([#275](https://github.com/EdificioElite/elite-dashboard/issues/275)) ([a6033df](https://github.com/EdificioElite/elite-dashboard/commit/a6033dfc8cb900745e47a5a063c630e423a661f3))
+
 ## [1.30.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.29.0...v1.30.0) (2026-12-13)
 
 
