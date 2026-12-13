@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api/client';
 import ElectricidadChart, { SerieLinea } from '../components/ElectricidadChart';
-
-type Rango = '30d' | '90d' | '365d';
+import DateRangeControls from '../components/DateRangeControls';
+import { applyPreset, Preset, toDatetimeLocal } from '../lib/dates';
 
 interface ResumenLinea {
   cups: string;
@@ -24,7 +24,6 @@ interface Resumen {
 }
 
 interface Series {
-  rango: Rango;
   desde: string | null;
   hasta: string | null;
   agregacion: 'dia' | 'mes';
@@ -65,7 +64,9 @@ function Cabecera() {
 export default function ElectricidadPage() {
   const [resumen, setResumen] = useState<Resumen | null>(null);
   const [series, setSeries] = useState<Series | null>(null);
-  const [rango, setRango] = useState<Rango>('30d');
+  const [preset, setPreset] = useState<Preset | null>('30d');
+  const [desdeInput, setDesdeInput] = useState(() => toDatetimeLocal(applyPreset('30d').desde));
+  const [hastaInput, setHastaInput] = useState(() => toDatetimeLocal(applyPreset('30d').hasta));
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(false);
   const peticionSerie = useRef(0);
@@ -80,15 +81,32 @@ export default function ElectricidadPage() {
   }, []);
 
   const cargarSeries = useCallback(() => {
+    const desde = desdeInput.slice(0, 10);
+    const hasta = hastaInput.slice(0, 10);
+    if (!desde || !hasta) return;
+
     const peticion = ++peticionSerie.current;
-    apiFetch<Series>(`/electricidad/series?rango=${rango}`)
+    apiFetch<Series>(`/electricidad/series?desde=${desde}&hasta=${hasta}`)
       .then((datos) => {
         if (peticion === peticionSerie.current) setSeries(datos);
       })
       .catch(() => {
         if (peticion === peticionSerie.current) setError(true);
       });
-  }, [rango]);
+  }, [desdeInput, hastaInput]);
+
+  const handlePresetChange = (nuevo: Preset) => {
+    setPreset(nuevo);
+    const { desde, hasta } = applyPreset(nuevo);
+    setDesdeInput(toDatetimeLocal(desde));
+    setHastaInput(toDatetimeLocal(hasta));
+  };
+
+  const handleCustomApply = (desde: string, hasta: string) => {
+    setDesdeInput(desde);
+    setHastaInput(hasta);
+    setPreset(null);
+  };
 
   useEffect(() => {
     cargarResumen();
@@ -191,24 +209,13 @@ export default function ElectricidadPage() {
           ))}
         </section>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="eyebrow mr-1">Periodo</span>
-          {(['30d', '90d', '365d'] as Rango[]).map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setRango(r)}
-              aria-pressed={rango === r}
-              className={`rounded-lg border px-3 py-1.5 text-xs cursor-pointer transition-colors ${
-                rango === r
-                  ? 'border-accent bg-accent text-cream'
-                  : 'border-cocoa/15 bg-transparent text-cocoa/60 hover:text-cocoa'
-              }`}
-            >
-              {r === '30d' ? '30 días' : r === '90d' ? '90 días' : '12 meses'}
-            </button>
-          ))}
-        </div>
+        <DateRangeControls
+          preset={preset}
+          desdeInput={desdeInput}
+          hastaInput={hastaInput}
+          onPresetChange={handlePresetChange}
+          onCustomApply={handleCustomApply}
+        />
 
         {series && (
           <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">

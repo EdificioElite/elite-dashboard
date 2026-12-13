@@ -56,6 +56,70 @@ function lineasConDatos(cupsConDatos: Set<string>): LineaDatadis[] {
   return [...LINEAS, ...extras];
 }
 
+function esFechaValida(fecha: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return false;
+  const d = new Date(`${fecha}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === fecha;
+}
+
+function diasEntre(desde: string, hasta: string): number {
+  const inicio = new Date(`${desde}T00:00:00Z`).getTime();
+  const fin = new Date(`${hasta}T00:00:00Z`).getTime();
+  return Math.floor((fin - inicio) / 86_400_000) + 1;
+}
+
+async function consultarSeries(
+  desde: string,
+  hasta: string,
+  agregacion: 'dia' | 'mes',
+) {
+  const datosResult = agregacion === 'mes'
+    ? await query(
+      `SELECT cups,
+              to_char(date_trunc('month', fecha), 'YYYY-MM') AS fecha,
+              SUM(consumption_kwh) AS kwh
+       FROM consumos_electricos
+       WHERE fecha BETWEEN $1 AND $2
+       GROUP BY cups, date_trunc('month', fecha)
+       ORDER BY cups, fecha`,
+      [desde, hasta],
+    )
+    : await query(
+      `SELECT cups,
+              to_char(fecha, 'YYYY-MM-DD') AS fecha,
+              SUM(consumption_kwh) AS kwh
+       FROM consumos_electricos
+       WHERE fecha BETWEEN $1 AND $2
+       GROUP BY cups, fecha
+       ORDER BY cups, fecha`,
+      [desde, hasta],
+    );
+
+  const filas = datosResult.rows as Array<{ cups: string; fecha: string; kwh: number }>;
+  const porCups = new Map<string, Map<string, number>>();
+  for (const fila of filas) {
+    if (!porCups.has(fila.cups)) porCups.set(fila.cups, new Map());
+    porCups.get(fila.cups)!.set(fila.fecha, fila.kwh);
+  }
+
+  const fechas = agregacion === 'mes'
+    ? generarMeses(desde, hasta)
+    : generarDias(desde, hasta);
+
+  return lineasConDatos(new Set(porCups.keys())).map((linea) => {
+    const valores = porCups.get(linea.cups);
+    return {
+      cups: linea.cups,
+      nombre: linea.nombre,
+      color: linea.color,
+      datos: fechas.map((fecha) => ({
+        fecha,
+        kwh: valores?.get(fecha) ?? null,
+      })),
+    };
+  });
+}
+
 router.get('/electricidad/resumen', authMiddleware, async (_req: Request, res: Response) => {
   try {
     const ultimoResult = await query(
@@ -142,8 +206,30 @@ router.get('/electricidad/resumen', authMiddleware, async (_req: Request, res: R
 
 router.get('/electricidad/series', authMiddleware, async (req: Request, res: Response) => {
   try {
-    const rango = String(req.query.rango ?? '30d') as Rango;
-    if (!(rango in RANGOS)) {
+    const desdeQuery = req.query.desde;
+    const hastaQuery = req.query.hasta;
+    const rangoQuery = req.query.rango;
+
+    if (desdeQuery !== undefined || hastaQuery !== undefined) {
+      if (typeof desdeQuery !== 'string' || typeof hastaQuery !== 'string') {
+        res.status(400).json({ error: 'Desde y hasta deben ser fechas' });
+        return;
+      }
+      const desde = desdeQuery.slice(0, 10);
+      const hasta = hastaQuery.slice(0, 10);
+      if (!esFechaValida(desde) || !esFechaValida(hasta) || desde > hasta) {
+        res.status(400).json({ error: 'Rango de fechas no válido' });
+        return;
+      }
+
+      const agregacion = diasEntre(desde, hasta) > 120 ? 'mes' : 'dia';
+      const lineas = await consultarSeries(desde, hasta, agregacion);
+      res.json({ rango: null, desde, hasta, agregacion, lineas });
+      return;
+    }
+
+    const rango = String(rangoQuery ?? '30d') as Rango;
+    if (!Object.hasOwn(RANGOS, rango)) {
       res.status(400).json({ error: 'Rango no válido' });
       return;
     }
@@ -168,52 +254,7 @@ router.get('/electricidad/series', authMiddleware, async (req: Request, res: Res
     const desde = rango === '365d'
       ? restarMeses(ultimo, 11)
       : restarDias(ultimo, RANGOS[rango] - 1);
-
-    const datosResult = agregacion === 'mes'
-      ? await query(
-        `SELECT cups,
-                to_char(date_trunc('month', fecha), 'YYYY-MM') AS fecha,
-                SUM(consumption_kwh) AS kwh
-         FROM consumos_electricos
-         WHERE fecha BETWEEN $1 AND $2
-         GROUP BY cups, date_trunc('month', fecha)
-         ORDER BY cups, fecha`,
-        [desde, ultimo],
-      )
-      : await query(
-        `SELECT cups,
-                to_char(fecha, 'YYYY-MM-DD') AS fecha,
-                SUM(consumption_kwh) AS kwh
-         FROM consumos_electricos
-         WHERE fecha BETWEEN $1 AND $2
-         GROUP BY cups, fecha
-         ORDER BY cups, fecha`,
-        [desde, ultimo],
-      );
-
-    const filas = datosResult.rows as Array<{ cups: string; fecha: string; kwh: number }>;
-    const porCups = new Map<string, Map<string, number>>();
-    for (const fila of filas) {
-      if (!porCups.has(fila.cups)) porCups.set(fila.cups, new Map());
-      porCups.get(fila.cups)!.set(fila.fecha, fila.kwh);
-    }
-
-    const fechas = agregacion === 'mes'
-      ? generarMeses(desde, ultimo)
-      : generarDias(desde, ultimo);
-
-    const lineas = lineasConDatos(new Set(porCups.keys())).map((linea) => {
-      const valores = porCups.get(linea.cups);
-      return {
-        cups: linea.cups,
-        nombre: linea.nombre,
-        color: linea.color,
-        datos: fechas.map((fecha) => ({
-          fecha,
-          kwh: valores?.get(fecha) ?? null,
-        })),
-      };
-    });
+    const lineas = await consultarSeries(desde, ultimo, agregacion);
 
     res.json({ rango, desde, hasta: ultimo, agregacion, lineas });
   } catch (err) {

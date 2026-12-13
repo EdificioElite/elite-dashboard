@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { apiFetch } from '../api/client';
@@ -16,7 +16,7 @@ const resumen = {
   ],
 };
 const series = {
-  rango: '30d', desde: '2026-11-12', hasta: '2026-12-11', agregacion: 'dia',
+  desde: '2026-11-12', hasta: '2026-12-11', agregacion: 'dia',
   lineas: [
     { cups: 'ES1', nombre: 'Socorro', color: '#4A5F7A', datos: Array.from({ length: 30 }, (_, i) => ({ fecha: `2026-11-${String(i + 1).padStart(2, '0')}`, kwh: i === 29 ? 2 : null })) },
   ],
@@ -36,13 +36,17 @@ describe('ElectricidadPage', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   });
 
-  it('recarga la serie al cambiar de rango', async () => {
+  it('recarga la serie al cambiar de periodo', async () => {
     vi.mocked(apiFetch).mockImplementation((url) =>
       Promise.resolve(String(url).includes('resumen') ? resumen : series));
+    const seriesCalls = () => vi.mocked(apiFetch).mock.calls
+      .filter(([url]) => String(url).includes('/electricidad/series')).length;
+
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: /90 días/i }));
-    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/electricidad/series?rango=90d'));
+    await waitFor(() => expect(seriesCalls()).toBe(1));
+    await userEvent.click(screen.getByRole('tab', { name: '3 meses' }));
+    await waitFor(() => expect(seriesCalls()).toBe(2));
   });
 
   it('muestra el estado vacío si no hay datos', async () => {
@@ -54,27 +58,43 @@ describe('ElectricidadPage', () => {
     await waitFor(() => expect(screen.getByText('Todavía no hay datos de consumo eléctrico.')).toBeInTheDocument());
   });
 
-  it('ignora la respuesta antigua al cambiar de rango', async () => {
-    let resolve90: (value: any) => void = () => {};
-    let resolve365: (value: any) => void = () => {};
-    const p90 = new Promise((resolve) => { resolve90 = resolve; });
-    const p365 = new Promise((resolve) => { resolve365 = resolve; });
+  it('permite elegir fechas libres y recarga con ese rango', async () => {
+    vi.mocked(apiFetch).mockImplementation((url) =>
+      Promise.resolve(String(url).includes('resumen') ? resumen : series));
+    render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: /—/ }));
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-11-01T00:00' } });
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-11-30T00:00' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar' }));
+
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/electricidad/series?desde=2026-11-01&hasta=2026-11-30'));
+  });
+
+  it('ignora la respuesta antigua al cambiar de periodo', async () => {
+    let resolve3m: (value: any) => void = () => {};
+    let resolve1a: (value: any) => void = () => {};
+    const p3m = new Promise((resolve) => { resolve3m = resolve; });
+    const p1a = new Promise((resolve) => { resolve1a = resolve; });
+    let calls = 0;
 
     vi.mocked(apiFetch).mockImplementation((url) => {
-      const u = String(url);
-      if (u.includes('resumen')) return Promise.resolve(resumen);
-      if (u.includes('90d')) return p90 as any;
-      if (u.includes('365d')) return p365 as any;
+      if (String(url).includes('resumen')) return Promise.resolve(resumen);
+      calls += 1;
+      if (calls === 1) return Promise.resolve(series);
+      if (calls === 2) return p3m as any;
+      if (calls === 3) return p1a as any;
       return Promise.resolve(series);
     });
 
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: /90 días/i }));
-    await userEvent.click(screen.getByRole('button', { name: /12 meses/i }));
+    await userEvent.click(screen.getByRole('tab', { name: '3 meses' }));
+    await userEvent.click(screen.getByRole('tab', { name: '1 año' }));
 
-    resolve365({ ...series, rango: '365d', agregacion: 'mes', lineas: [{ ...series.lineas[0], datos: [{ fecha: '2026-12', kwh: 5 }] }] });
-    resolve90({ ...series, rango: '90d', agregacion: 'dia', lineas: [{ ...series.lineas[0], datos: [{ fecha: '2026-12-11', kwh: 1 }] }] });
+    resolve1a({ ...series, agregacion: 'mes', lineas: [{ ...series.lineas[0], datos: [{ fecha: '2026-12', kwh: 5 }] }] });
+    resolve3m({ ...series, agregacion: 'dia', lineas: [{ ...series.lineas[0], datos: [{ fecha: '2026-12-11', kwh: 1 }] }] });
 
     await waitFor(() => expect(screen.getByText(/mensual/)).toBeInTheDocument());
     expect(screen.queryByText(/diaria/)).not.toBeInTheDocument();
