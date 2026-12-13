@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.26.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.25.0...v1.26.0) (2026-12-13)
+
+
+### Features
+
+* auditoría de acciones de admin (R-12) ([#265](https://github.com/EdificioElite/elite-dashboard/issues/265)) ([02ee051](https://github.com/EdificioElite/elite-dashboard/commit/02ee051b661bcdac15111754d773f90aeb0367e6))
+
 ## [1.25.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.24.1...v1.25.0) (2026-12-12)
 
 
