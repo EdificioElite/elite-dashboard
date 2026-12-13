@@ -5,6 +5,7 @@ import { logger } from '../lib/logger';
 import { authMiddleware } from '../middleware/auth';
 import { requireRole } from '../middleware/roles';
 import { detectarResets, LecturaPrevia } from '../lib/contadoresIngest';
+import { planificador, EstadoTarea } from '../lib/scheduler';
 
 const router = Router();
 
@@ -170,6 +171,11 @@ router.get(
           resets,
         },
         contadores,
+        tareas: planificador.estado(),
+        scheduler: {
+          enabled: config.schedulerEnabled,
+          timezone: config.schedulerTimezone,
+        },
       });
     } catch (err) {
       logger.error({ err }, 'Estado sistema error');

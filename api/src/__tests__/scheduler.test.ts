@@ -73,6 +73,17 @@ describe('crearPlanificador', () => {
     expect(metric.duracion).toHaveBeenCalled();
     expect(metric.enCurso).toHaveBeenNthCalledWith(1, { job: 'prueba' }, 1);
     expect(metric.enCurso).toHaveBeenNthCalledWith(2, { job: 'prueba' }, 0);
+
+    const estado = p.estado()[0];
+    expect(estado).toMatchObject({
+      nombre: 'prueba',
+      expresion: '* * * * *',
+      ultimoOutcome: 'success',
+      enCurso: false,
+      ultimoError: null,
+    });
+    expect(estado.ultimaEjecucion).not.toBeNull();
+    expect(estado.duracionMs).toBeGreaterThanOrEqual(0);
   });
 
   it('omite la tarea si otra ejecución tiene el lock y no toca la última ejecución', async () => {
@@ -92,6 +103,14 @@ describe('crearPlanificador', () => {
     expect(metric.last).not.toHaveBeenCalled();
     expect(metric.enCurso).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
+
+    const estado = p.estado()[0];
+    expect(estado).toMatchObject({
+      ultimoOutcome: 'skipped',
+      ultimaEjecucion: null,
+      enCurso: false,
+    });
+    expect(estado.ultimoIntento).not.toBeNull();
   });
 
   it('libera el lock y cuenta error si el handler falla', async () => {
@@ -112,6 +131,14 @@ describe('crearPlanificador', () => {
     expect(metric.last).toHaveBeenCalled();
     expect(metric.enCurso).toHaveBeenNthCalledWith(1, { job: 'prueba' }, 1);
     expect(metric.enCurso).toHaveBeenNthCalledWith(2, { job: 'prueba' }, 0);
+
+    const estado = p.estado()[0];
+    expect(estado).toMatchObject({
+      ultimoOutcome: 'error',
+      enCurso: false,
+      ultimoError: 'boom',
+    });
+    expect(estado.ultimaEjecucion).not.toBeNull();
   });
 
   it('cuenta error si no se puede obtener conexión', async () => {
@@ -123,6 +150,14 @@ describe('crearPlanificador', () => {
     expect(metric.inc).toHaveBeenCalledWith({ job: 'prueba', outcome: 'error' });
     expect(metric.last).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalled();
+
+    const estado = p.estado()[0];
+    expect(estado).toMatchObject({
+      ultimoOutcome: 'error',
+      ultimaEjecucion: null,
+      enCurso: false,
+      ultimoError: 'db down',
+    });
   });
 
   it('cuenta error y libera si falla la consulta del lock', async () => {

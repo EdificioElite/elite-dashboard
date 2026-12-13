@@ -16,6 +16,17 @@ interface EstadoContador {
   resets: Array<{ campo: CampoReset }>;
 }
 
+interface EstadoTarea {
+  nombre: string;
+  expresion: string;
+  ultimaEjecucion: string | null;
+  ultimoIntento: string | null;
+  duracionMs: number | null;
+  ultimoOutcome: 'success' | 'error' | 'skipped' | null;
+  enCurso: boolean;
+  ultimoError: string | null;
+}
+
 interface EstadoResponse {
   generadoEn: string;
   version: string;
@@ -30,6 +41,8 @@ interface EstadoResponse {
     resets: number;
   };
   contadores: EstadoContador[];
+  tareas: EstadoTarea[];
+  scheduler: { enabled: boolean; timezone: string };
 }
 
 const ETIQUETA_ESTADO: Record<Estado, string> = {
@@ -60,6 +73,47 @@ function fechaLocal(iso: string | null): string {
 function formatoMinutos(valor: number | null): string {
   if (valor === null) return '—';
   return `${valor > 0 ? '+' : ''}${valor} min`;
+}
+
+function duracionTarea(ms: number | null): string {
+  if (ms === null) return '—';
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+function ChipTarea({ tarea }: { tarea: EstadoTarea }) {
+  if (tarea.enCurso) {
+    return (
+      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream" style={{ background: 'var(--link)' }}>
+        En curso
+      </span>
+    );
+  }
+  if (tarea.ultimoOutcome === 'success') {
+    return (
+      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream" style={{ background: 'var(--sage)' }}>
+        OK
+      </span>
+    );
+  }
+  if (tarea.ultimoOutcome === 'error') {
+    return (
+      <span
+        className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream"
+        style={{ background: 'var(--accent-2)' }}
+        title={tarea.ultimoError ?? 'Error en la última ejecución'}
+      >
+        Error
+      </span>
+    );
+  }
+  if (tarea.ultimoOutcome === 'skipped') {
+    return (
+      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream" style={{ background: 'var(--soft)' }}>
+        Omitida
+      </span>
+    );
+  }
+  return <span className="text-[11px] text-cocoa/40">Sin ejecutar</span>;
 }
 
 function fechaContador(valor: string | null): string {
@@ -276,6 +330,51 @@ export default function EstadoPage() {
                   <p className="mt-3 text-[11px] text-cocoa/40">
                     Reloj: la hora superior es la del contador; el desfase se calcula con la hora local de Madrid.
                     Positivo = contador atrasado; negativo = adelantado.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="glass p-[26px]">
+              <div className="flex items-center gap-3 mb-5">
+                <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--link)' }}>
+                  <Icon name="clock" size={14} className="text-cream" />
+                </div>
+                <span className="eyebrow">Tareas programadas</span>
+                <span className="ml-auto text-[11px] text-cocoa/40">
+                  {foto.scheduler.enabled ? 'Activo' : 'Deshabilitado'} · {foto.scheduler.timezone}
+                </span>
+              </div>
+
+              {foto.tareas.length === 0 ? (
+                <p className="text-sm text-cocoa/50">No hay tareas programadas todavía.</p>
+              ) : (
+                <div className="overflow-x-auto -mx-2">
+                  <table className="table-glass">
+                    <caption className="sr-only">Tareas programadas de la API</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Tarea</th>
+                        <th scope="col">Expresión</th>
+                        <th scope="col">Última ejecución</th>
+                        <th scope="col">Duración</th>
+                        <th scope="col">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {foto.tareas.map((tarea) => (
+                        <tr key={tarea.nombre}>
+                          <td className="font-medium">{tarea.nombre}</td>
+                          <td className="font-mono text-[12px] text-cocoa/60">{tarea.expresion}</td>
+                          <td>{fechaLocal(tarea.ultimaEjecucion ?? tarea.ultimoIntento)}</td>
+                          <td>{duracionTarea(tarea.duracionMs)}</td>
+                          <td><ChipTarea tarea={tarea} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="mt-3 text-[11px] text-cocoa/40">
+                    Estado en memoria de esta instancia; el histórico y las alertas están en Grafana.
                   </p>
                 </div>
               )}
