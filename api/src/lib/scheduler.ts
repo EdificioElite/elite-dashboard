@@ -26,7 +26,7 @@ export interface Planificador {
   tareas(): TareaProgramada[];
 }
 
-interface Dependencias {
+export interface Dependencias {
   pool?: { connect: () => Promise<PoolClient> };
   cron?: typeof cron;
   timezone?: string;
@@ -36,11 +36,21 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
   const db = deps.pool ?? pool;
   const cronLib = deps.cron ?? cron;
   const timezone = deps.timezone ?? config.schedulerTimezone;
+
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+  } catch {
+    throw new Error(`Zona horaria inválida para el planificador: ${timezone}`);
+  }
+
   const tareasRegistradas = new Map<string, TareaProgramada>();
   const programadas: Array<{ stop: () => void }> = [];
   let iniciado = false;
 
   function registrarTarea(tarea: TareaProgramada): void {
+    if (iniciado) {
+      throw new Error('No se pueden registrar tareas después de iniciar el planificador');
+    }
     if (tareasRegistradas.has(tarea.nombre)) {
       throw new Error(`Tarea duplicada: ${tarea.nombre}`);
     }
@@ -53,6 +63,7 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
   async function ejecutar(tarea: TareaProgramada): Promise<void> {
     let cliente: PoolClient | null = null;
     let bloqueada = false;
+    let errorLiberacion: Error | null = null;
 
     try {
       cliente = await db.connect();
@@ -100,10 +111,21 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
               [LOCK_NAMESPACE, tarea.nombre],
             );
           } catch (err) {
+            errorLiberacion = err as Error;
             logger.error({ err, job: tarea.nombre }, 'Tarea: fallo al liberar el lock');
           }
         }
-        cliente.release();
+        try {
+          if (errorLiberacion) {
+            // Destruir la conexión si el unlock falló: si vuelve al pool,
+            // el lock de sesión seguiría vivo y la tarea no volvería a correr.
+            cliente.release(errorLiberacion);
+          } else {
+            cliente.release();
+          }
+        } catch (err) {
+          logger.error({ err, job: tarea.nombre }, 'Tarea: fallo al devolver la conexión al pool');
+        }
       }
     }
   }

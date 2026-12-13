@@ -1,10 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { crearPlanificador } from '../lib/scheduler';
+
+const metric = vi.hoisted(() => ({
+  inc: vi.fn(),
+  last: vi.fn(),
+  duracion: vi.fn(),
+  enCurso: vi.fn(),
+}));
 
 vi.mock('../lib/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+vi.mock('../lib/metrics', () => ({
+  tareasEjecucionesTotal: { inc: metric.inc },
+  tareasUltimaEjecucionTimestamp: { set: metric.last },
+  tareasDuracionSegundos: { set: metric.duracion },
+  tareasEnCurso: { set: metric.enCurso },
+}));
 
+import { crearPlanificador } from '../lib/scheduler';
 import { logger } from '../lib/logger';
 
 const fakeCron = {
@@ -37,7 +50,7 @@ const tarea = (handler = vi.fn().mockResolvedValue(undefined)) => ({
 describe('crearPlanificador', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('ejecuta bajo lock y libera al terminar', async () => {
+  it('ejecuta bajo lock, cuenta success y libera al terminar', async () => {
     const { pool, client } = fakePool(true);
     const p = crearPlanificador({ pool: pool as any, cron: fakeCron as any, timezone: 'Europe/Madrid' });
     const t = tarea();
@@ -55,9 +68,14 @@ describe('crearPlanificador', () => {
     );
     expect(client.release).toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalled();
+    expect(metric.inc).toHaveBeenCalledWith({ job: 'prueba', outcome: 'success' });
+    expect(metric.last).toHaveBeenCalled();
+    expect(metric.duracion).toHaveBeenCalled();
+    expect(metric.enCurso).toHaveBeenNthCalledWith(1, { job: 'prueba' }, 1);
+    expect(metric.enCurso).toHaveBeenNthCalledWith(2, { job: 'prueba' }, 0);
   });
 
-  it('omite la tarea si otra ejecución tiene el lock', async () => {
+  it('omite la tarea si otra ejecución tiene el lock y no toca la última ejecución', async () => {
     const { pool, client } = fakePool(false);
     const p = crearPlanificador({ pool: pool as any, cron: fakeCron as any });
     const t = tarea();
@@ -70,10 +88,13 @@ describe('crearPlanificador', () => {
       expect.anything(),
     );
     expect(client.release).toHaveBeenCalled();
+    expect(metric.inc).toHaveBeenCalledWith({ job: 'prueba', outcome: 'skipped' });
+    expect(metric.last).not.toHaveBeenCalled();
+    expect(metric.enCurso).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
   });
 
-  it('libera el lock aunque el handler falle', async () => {
+  it('libera el lock y cuenta error si el handler falla', async () => {
     const { pool, client } = fakePool(true);
     const p = crearPlanificador({ pool: pool as any, cron: fakeCron as any });
     const handler = vi.fn().mockRejectedValue(new Error('boom'));
@@ -87,26 +108,87 @@ describe('crearPlanificador', () => {
     );
     expect(client.release).toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalled();
+    expect(metric.inc).toHaveBeenCalledWith({ job: 'prueba', outcome: 'error' });
+    expect(metric.last).toHaveBeenCalled();
+    expect(metric.enCurso).toHaveBeenNthCalledWith(1, { job: 'prueba' }, 1);
+    expect(metric.enCurso).toHaveBeenNthCalledWith(2, { job: 'prueba' }, 0);
   });
 
-  it('rechaza nombres duplicados y expresiones inválidas', () => {
+  it('cuenta error si no se puede obtener conexión', async () => {
+    const pool = { connect: vi.fn().mockRejectedValue(new Error('db down')) };
+    const p = crearPlanificador({ pool: pool as any, cron: fakeCron as any });
+
+    await p.ejecutar(tarea());
+
+    expect(metric.inc).toHaveBeenCalledWith({ job: 'prueba', outcome: 'error' });
+    expect(metric.last).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('cuenta error y libera si falla la consulta del lock', async () => {
+    const client = {
+      query: vi.fn().mockRejectedValueOnce(new Error('lock query failed')),
+      release: vi.fn(),
+    };
+    const pool = { connect: vi.fn().mockResolvedValue(client) };
+    const p = crearPlanificador({ pool: pool as any, cron: fakeCron as any });
+
+    await p.ejecutar(tarea());
+
+    expect(metric.inc).toHaveBeenCalledWith({ job: 'prueba', outcome: 'error' });
+    expect(client.release).toHaveBeenCalled();
+  });
+
+  it('destruye la conexión si falla el unlock', async () => {
+    const client = {
+      query: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ locked: true }] })
+        .mockRejectedValueOnce(new Error('unlock failed')),
+      release: vi.fn(),
+    };
+    const pool = { connect: vi.fn().mockResolvedValue(client) };
+    const p = crearPlanificador({ pool: pool as any, cron: fakeCron as any });
+
+    await p.ejecutar(tarea());
+
+    expect(client.release).toHaveBeenCalledWith(expect.any(Error));
+    expect(logger.error).toHaveBeenCalled();
+    expect(metric.inc).toHaveBeenCalledWith({ job: 'prueba', outcome: 'success' });
+  });
+
+  it('rechaza nombres duplicados, expresiones inválidas y registro tras iniciar', () => {
     const p = crearPlanificador({ pool: fakePool(true).pool as any, cron: fakeCron as any });
     p.registrarTarea(tarea());
 
     expect(() => p.registrarTarea(tarea())).toThrow();
     expect(() => p.registrarTarea({ ...tarea(), nombre: 'otra', expresion: 'bad' })).toThrow();
+
+    p.iniciar();
+    expect(() => p.registrarTarea({ ...tarea(), nombre: 'tarde' })).toThrow();
   });
 
-  it('programa con la zona y detiene las tareas', () => {
-    const stop = vi.fn();
-    const cron = { ...fakeCron, schedule: vi.fn(() => ({ stop })) };
+  it('arranca con cero tareas sin programar nada', () => {
+    const p = crearPlanificador({ pool: fakePool(true).pool as any, cron: fakeCron as any });
+    p.iniciar();
+    expect(fakeCron.schedule).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith({ tareas: 0, timezone: 'Europe/Madrid' }, 'Planificador iniciado');
+  });
+
+  it('programa con la zona y detiene todas las tareas', () => {
+    const stops = [vi.fn(), vi.fn()];
+    const cron = { ...fakeCron, schedule: vi.fn(() => ({ stop: stops.shift()! })) };
     const p = crearPlanificador({ pool: fakePool(true).pool as any, cron: cron as any, timezone: 'Europe/Madrid' });
     p.registrarTarea(tarea());
+    p.registrarTarea({ ...tarea(), nombre: 'otra' });
 
     p.iniciar();
     expect(cron.schedule).toHaveBeenCalledWith('* * * * *', expect.any(Function), { timezone: 'Europe/Madrid' });
 
     p.detener();
-    expect(stop).toHaveBeenCalled();
+    expect(stops).toHaveLength(0);
+  });
+
+  it('rechaza una zona horaria inválida', () => {
+    expect(() => crearPlanificador({ pool: fakePool(true).pool as any, cron: fakeCron as any, timezone: 'No/Existe' })).toThrow();
   });
 });

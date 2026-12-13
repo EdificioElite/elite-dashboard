@@ -17,7 +17,11 @@ const server = app.listen(config.port, () => {
   }
 });
 
+let cerrando = false;
+
 function shutdown(signal: NodeJS.Signals): void {
+  if (cerrando) return;
+  cerrando = true;
   logger.info({ signal }, 'Shutting down');
   planificador.detener();
   server.close(() => process.exit(0));
