@@ -8,6 +8,7 @@
     "migrate": "tsx src/migrate.ts",
     "mock:datalogger": "tsx scripts/mock-datalogger.ts",
     "datadis:sync": "tsx src/scripts/datadisSync.ts",
+    "mock:datadis": "tsx src/scripts/mockDatadis.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },
