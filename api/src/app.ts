@@ -13,6 +13,7 @@ import auditoriaRoutes from './routes/auditoria';
 import juntasRoutes from './routes/juntas';
 import contadoresRoutes from './routes/contadores';
 import estadoRoutes from './routes/estado';
+import electricidadRoutes from './routes/electricidad';
 import docsRoutes from './routes/docs';
 import testRoutes from './routes/test';
 
@@ -48,6 +49,7 @@ export function createApp() {
   app.use('/api', juntasRoutes);
   app.use('/api', contadoresRoutes);
   app.use('/api', estadoRoutes);
+  app.use('/api', electricidadRoutes);
   app.use('/api', docsRoutes);
   if (config.mockEmail) {
     app.use('/api', testRoutes);

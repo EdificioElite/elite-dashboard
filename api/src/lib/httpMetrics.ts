@@ -26,6 +26,8 @@ export function createHttpMetrics() {
       [/^\/api\/admin\/aerotermia\/cop$/, '/api/admin/aerotermia/cop'],
       [/^\/api\/juntas\/\d+$/, '/api/juntas/:id'],
       [/^\/api\/admin\/juntas\/\d+$/, '/api/admin/juntas/:id'],
+      [/^\/api\/electricidad\/resumen$/, '/api/electricidad/resumen'],
+      [/^\/api\/electricidad\/series$/, '/api/electricidad/series'],
     ],
     customLabels: { client: '' },
     transformLabels: (labels, req) => {
