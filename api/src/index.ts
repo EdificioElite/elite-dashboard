@@ -2,10 +2,17 @@ import { config, validateConfig } from './config';
 import { logger } from './lib/logger';
 import { createApp } from './app';
 import { planificador } from './lib/scheduler';
+import { registrarTareas } from './lib/tareas';
 
 validateConfig();
 
 const app = createApp();
+
+registrarTareas(planificador, {
+  schedulerEnabled: config.schedulerEnabled,
+  datadisUser: config.datadisUser,
+  datadisPassword: config.datadisPassword,
+});
 
 const server = app.listen(config.port, () => {
   logger.info({ port: config.port }, 'API running');

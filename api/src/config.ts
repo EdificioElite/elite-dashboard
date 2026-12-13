@@ -1,14 +1,11 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
-const nodeEnv = process.env.NODE_ENV || 'development';
-const isProduction = nodeEnv === 'production';
-
 // Fallo duro en producción si JWT_SECRET no está bien configurado.
 // Se llama explícitamente al arrancar la API (index.ts), NO al importar
 // el módulo, para no romper otros consumidores (p. ej. migrate.ts).
 export function validateConfig(): void {
-  if (!isProduction) return;
+  if (process.env.NODE_ENV !== 'production') return;
 
   const secret = process.env.JWT_SECRET;
   if (!secret) {
@@ -37,6 +34,20 @@ export function validateConfig(): void {
     throw new Error(
       'DOCS_JWT_SECRET es demasiado corto. Debe tener al menos 32 caracteres en producción.',
     );
+  }
+
+  if (process.env.SCHEDULER_ENABLED !== 'false') {
+    if (!process.env.DATADIS_USER || !process.env.DATADIS_PASSWORD) {
+      throw new Error(
+        'DATADIS_USER y DATADIS_PASSWORD son obligatorios con el planificador activo en producción.',
+      );
+    }
+    const baseUrl = process.env.DATADIS_BASE_URL || 'https://datadis.es';
+    if (baseUrl !== 'https://datadis.es') {
+      throw new Error(
+        'DATADIS_BASE_URL debe ser https://datadis.es en producción; el mock solo se usa en dev.',
+      );
+    }
   }
 }
 
