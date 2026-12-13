@@ -1,0 +1,477 @@
+import { config } from '../../config';
+import { ensureFolderPath, uploadFacturaPDF } from '../googleDrive';
+import { crearClienteImap } from '../imapClient';
+import type { ImapClient, MensajeImap } from '../imapClient';
+import { logger } from '../logger';
+import { extraerPDFDeEnlace, extraerPDFsAdjuntos } from './extraccion';
+import type { FuncionFetch } from './extraccion';
+import { getParser } from './parsers';
+import { elegirRegla, resolverLinea } from './reglas';
+import {
+  actualizarSincronizacion,
+  cargarLineas,
+  cargarReglas,
+  existeEmail,
+  marcarEmail,
+  upsertFactura,
+} from './repositorio';
+import type { EmailProcesado, FilaFactura } from './repositorio';
+import type {
+  ContextoFactura,
+  DatosFactura,
+  LineaSuministro,
+  MensajeCrudo,
+  PDFExtraido,
+  ReglaCorreo,
+  TipoSuministro,
+} from './tipos';
+
+const DIA_MS = 24 * 60 * 60 * 1000;
+// Al reanudar desde `ultima_sincronizacion` se retroceden dos días para no
+// perder correos que llegaron justo antes de la última pasada (IMAP resuelve
+// `since` por día, no por hora).
+const DIAS_MARGEN = 2;
+const CARPETA_RAIZ = 'Facturas suministros';
+const MAX_NOMBRE_ARCHIVO = 150;
+const MONEDA = 'EUR';
+
+/** Datos mínimos para componer la clave natural de una factura. */
+export interface DatosParaClave {
+  tipo: TipoSuministro;
+  numeroFactura: string | null;
+  referencia: string | null;
+  periodoInicio: string | null;
+  periodoFin: string | null;
+}
+
+/** Datos mínimos para nombrar el PDF de una factura. */
+export interface DatosParaNombre {
+  periodoInicio: string | null;
+  periodoFin: string | null;
+  tipo?: TipoSuministro;
+  messageId?: string;
+}
+
+export interface IngestaDeps {
+  cargarReglas: () => Promise<ReglaCorreo[]>;
+  cargarLineas: () => Promise<LineaSuministro[]>;
+  crearImap: () => Promise<ImapClient>;
+  extraerPDFs: (
+    regla: ReglaCorreo,
+    mensajeCrudo: MensajeCrudo,
+    remitente: string,
+  ) => Promise<PDFExtraido[]>;
+  subirPDF: (
+    contenido: Buffer,
+    nombreArchivo: string,
+    carpeta: string,
+  ) => Promise<string>;
+  upsertFactura: (fila: FilaFactura) => Promise<void>;
+  marcarEmail: (fila: EmailProcesado) => Promise<void>;
+  actualizarSincronizacion: (reglaId: number, fecha: Date) => Promise<void>;
+  existeEmail: (messageId: string) => Promise<boolean>;
+  ahora?: () => Date;
+  lookbackDays?: number;
+  maxPdfMb?: number;
+  fetchFn?: FuncionFetch;
+}
+
+/** Contadores de una pasada de ingesta. */
+export interface ResultadoIngesta {
+  /** Reglas activas cargadas. */
+  reglas: number;
+  /** Correos devueltos por IMAP (antes de descartar los ya procesados). */
+  correos: number;
+  /** Facturas registradas (una por PDF subido y parseado). */
+  facturas: number;
+  /** Correos que fallaron; no abortan la pasada. */
+  errores: number;
+}
+
+/** Devuelve `YYYY-MM` si `fecha` es una fecha ISO (`YYYY-MM-DD`). */
+function mesDe(fecha: string | null): string | null {
+  const valor = fecha?.trim() ?? '';
+  return /^\d{4}-\d{2}/.test(valor) ? valor.slice(0, 7) : null;
+}
+
+/** Quita del nombre los caracteres que no admiten los sistemas de archivos. */
+function sanearNombre(nombre: string): string {
+  return nombre
+    .replace(/[<>]/g, '')
+    .replace(/[/\\:"|?*\u0000-\u001f\u007f]/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Recorta el nombre sin perder la extensión `.pdf`. */
+function limitarNombre(nombre: string): string {
+  if (nombre.length <= MAX_NOMBRE_ARCHIVO) return nombre;
+  const base = nombre.toLowerCase().endsWith('.pdf') ? nombre.slice(0, -4) : nombre;
+  return `${base.slice(0, MAX_NOMBRE_ARCHIVO - 4)}.pdf`;
+}
+
+/**
+ * Compone la clave natural de la factura:
+ * `tipo:numero_factura` o, si el parser no lo leyó, `tipo:[referencia:]YYYY-MM`
+ * con el mes de `periodo_inicio` (o de `periodo_fin` si falta el inicio).
+ */
+export function construirClave(datos: DatosParaClave): string {
+  const numeroFactura = datos.numeroFactura?.trim();
+  if (numeroFactura) return `${datos.tipo}:${numeroFactura}`;
+
+  const periodo = mesDe(datos.periodoInicio) ?? mesDe(datos.periodoFin);
+  const referencia = datos.referencia?.trim();
+  return [datos.tipo, referencia, periodo]
+    .filter((parte): parte is string => Boolean(parte))
+    .join(':');
+}
+
+/**
+ * Compone el nombre del PDF: mismo mes `YYYY-MM.pdf`, periodo a caballo entre
+ * meses `YYYY-MM-DD_YYYY-MM-DD.pdf` y, sin fechas, `tipo-<messageId>.pdf`.
+ */
+export function construirNombreArchivo(datos: DatosParaNombre): string {
+  const inicio = datos.periodoInicio?.trim() || null;
+  const fin = datos.periodoFin?.trim() || null;
+
+  if (inicio && fin) {
+    const mesInicio = mesDe(inicio);
+    const mesFin = mesDe(fin);
+    const nombre =
+      mesInicio && mesInicio === mesFin ? `${mesInicio}.pdf` : `${inicio}_${fin}.pdf`;
+    return limitarNombre(sanearNombre(nombre));
+  }
+
+  const mes = mesDe(inicio ?? fin);
+  if (mes) return `${mes}.pdf`;
+
+  const base = [datos.tipo ?? 'factura', datos.messageId]
+    .filter((parte): parte is string => Boolean(parte))
+    .join('-');
+  return limitarNombre(`${sanearNombre(base) || 'factura'}.pdf`);
+}
+
+/** Dominio del remitente como base para resolver los enlaces relativos. */
+function baseDeRemitente(remitente: string): string | null {
+  const arroba = remitente.lastIndexOf('@');
+  if (arroba < 0) return null;
+
+  const dominio = remitente.slice(arroba + 1).trim();
+  const esDominio = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+  return esDominio.test(dominio) ? `https://${dominio}` : null;
+}
+
+async function extraerPDFsPorDefecto(
+  regla: ReglaCorreo,
+  crudo: MensajeCrudo,
+  remitente: string,
+  maxPdfMb: number,
+  fetchFn: FuncionFetch,
+): Promise<PDFExtraido[]> {
+  if (regla.modo === 'adjunto') {
+    return extraerPDFsAdjuntos(crudo.attachments, regla.adjuntoPatron, maxPdfMb);
+  }
+  if (!crudo.html) return [];
+
+  const pdf = await extraerPDFDeEnlace(
+    crudo.html,
+    regla.enlaceSelector,
+    baseDeRemitente(remitente),
+    fetchFn,
+    maxPdfMb,
+  );
+  return pdf ? [pdf] : [];
+}
+
+async function subirPDFPorDefecto(
+  contenido: Buffer,
+  nombreArchivo: string,
+  carpeta: string,
+): Promise<string> {
+  const tramos = carpeta
+    .split('/')
+    .map((tramo) => tramo.trim())
+    .filter(Boolean);
+  const carpetaId = await ensureFolderPath([CARPETA_RAIZ, ...tramos]);
+  return uploadFacturaPDF(contenido, nombreArchivo, carpetaId);
+}
+
+const fetchPorDefecto: FuncionFetch = (url, init) => fetch(url, init);
+
+function depsPorDefecto(over: Partial<IngestaDeps>): IngestaDeps {
+  const lookbackDays = over.lookbackDays ?? config.facturasLookbackDays;
+  const maxPdfMb = over.maxPdfMb ?? config.facturasMaxPdfMb;
+  const fetchFn = over.fetchFn ?? fetchPorDefecto;
+
+  return {
+    cargarReglas,
+    cargarLineas,
+    crearImap: crearClienteImap,
+    extraerPDFs: (regla, crudo, remitente) =>
+      extraerPDFsPorDefecto(regla, crudo, remitente, maxPdfMb, fetchFn),
+    subirPDF: subirPDFPorDefecto,
+    upsertFactura,
+    marcarEmail,
+    actualizarSincronizacion,
+    existeEmail,
+    ahora: () => new Date(),
+    lookbackDays,
+    maxPdfMb,
+    fetchFn,
+    ...over,
+  };
+}
+
+/**
+ * Punto de partida de la búsqueda: el mínimo entre `ultima_sincronizacion - 2
+ * días` de cada regla y, para las que nunca se han sincronizado, `ahora -
+ * lookbackDays`.
+ */
+function calcularDesde(
+  reglas: ReglaCorreo[],
+  ahora: Date,
+  lookbackDays: number,
+): Date {
+  const porDefecto = ahora.getTime() - lookbackDays * DIA_MS;
+  if (reglas.length === 0) return new Date(porDefecto);
+
+  const marcas = reglas.map((regla) =>
+    regla.ultimaSincronizacion
+      ? regla.ultimaSincronizacion.getTime() - DIAS_MARGEN * DIA_MS
+      : porDefecto,
+  );
+  return new Date(Math.min(...marcas));
+}
+
+function mensajeDeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Parsea un PDF, lo sube a Drive y registra la factura. */
+async function procesarPDF(
+  deps: IngestaDeps,
+  lineas: LineaSuministro[],
+  regla: ReglaCorreo,
+  mensaje: MensajeImap,
+  pdf: PDFExtraido,
+): Promise<void> {
+  const parser = getParser(regla.parser);
+  if (!parser) throw new Error(`Parser desconocido: ${regla.parser}`);
+
+  // El parser necesita el contexto antes de leer las fechas del PDF, así que
+  // el nombre provisional es el de respaldo (`tipo-<messageId>.pdf`); el
+  // definitivo se compone después con el periodo ya extraído.
+  const contexto: ContextoFactura = {
+    regla,
+    linea: null,
+    email: mensaje,
+    nombreArchivo: construirNombreArchivo({
+      periodoInicio: null,
+      periodoFin: null,
+      tipo: regla.tipo,
+      messageId: mensaje.messageId,
+    }),
+  };
+  const datos: DatosFactura = await parser.parse(pdf.contenido, contexto);
+
+  const linea = resolverLinea(lineas, regla.tipo, datos.referencia);
+  const clave = construirClave({
+    tipo: regla.tipo,
+    numeroFactura: datos.numeroFactura,
+    referencia: datos.referencia,
+    periodoInicio: datos.periodoInicio,
+    periodoFin: datos.periodoFin,
+  });
+  const nombreArchivo = construirNombreArchivo({
+    periodoInicio: datos.periodoInicio,
+    periodoFin: datos.periodoFin,
+    tipo: regla.tipo,
+    messageId: mensaje.messageId,
+  });
+  const carpeta = linea?.carpetaDrive ?? regla.tipo;
+  const driveFileId = await deps.subirPDF(pdf.contenido, nombreArchivo, carpeta);
+
+  const estado =
+    datos.confianza === 'alta' && linea !== null ? 'procesada' : 'revisar';
+  const motivoEstado =
+    estado === 'revisar'
+      ? linea
+        ? 'campos incompletos'
+        : 'línea no identificada'
+      : null;
+
+  await deps.upsertFactura({
+    clave,
+    tipo: regla.tipo,
+    proveedor: regla.proveedor,
+    lineaId: linea?.id ?? null,
+    numeroFactura: datos.numeroFactura,
+    referencia: datos.referencia,
+    periodoInicio: datos.periodoInicio,
+    periodoFin: datos.periodoFin,
+    fechaEmision: datos.fechaEmision,
+    importe: datos.importe,
+    moneda: MONEDA,
+    consumo: datos.consumo,
+    unidadConsumo: datos.unidadConsumo,
+    driveFileId,
+    nombreArchivo,
+    emailMessageId: mensaje.messageId,
+    estado,
+    motivoEstado,
+    datos: datos.datos,
+  });
+}
+
+/**
+ * Recorre los correos de facturas pendientes: elige regla, extrae los PDFs,
+ * los archiva en Drive y registra cada factura en `facturas_suministro`.
+ * La idempotencia la lleva `emails_procesados.message_id`; un correo que falla
+ * se marca `error` y la pasada sigue con el siguiente.
+ *
+ * Todos los colaboradores (IMAP, Drive, Postgres) son inyectables para poder
+ * probar el pipeline sin conexiones reales.
+ */
+export async function ingestarFacturas(
+  overrides: Partial<IngestaDeps> = {},
+): Promise<ResultadoIngesta> {
+  const deps = depsPorDefecto(overrides);
+  const ahora = deps.ahora?.() ?? new Date();
+  const reglas = await deps.cargarReglas();
+  const lineas = await deps.cargarLineas();
+  const imap = await deps.crearImap();
+
+  const resultado: ResultadoIngesta = {
+    reglas: reglas.length,
+    correos: 0,
+    facturas: 0,
+    errores: 0,
+  };
+
+  try {
+    const desde = calcularDesde(
+      reglas,
+      ahora,
+      deps.lookbackDays ?? config.facturasLookbackDays,
+    );
+    const mensajes = await imap.buscar(desde);
+    resultado.correos = mensajes.length;
+
+    for (const mensaje of mensajes) {
+      if (await deps.existeEmail(mensaje.messageId)) {
+        logger.debug(
+          { messageId: mensaje.messageId, resultado: 'saltado' },
+          'Correo de facturas ya procesado',
+        );
+        continue;
+      }
+
+      const regla = elegirRegla(reglas, mensaje);
+      if (!regla) {
+        await deps.marcarEmail({
+          messageId: mensaje.messageId,
+          fechaCorreo: mensaje.fecha,
+          remitente: mensaje.remitente,
+          asunto: mensaje.asunto,
+          estado: 'ignorado',
+          motivo: 'sin regla',
+        });
+        logger.info(
+          { messageId: mensaje.messageId, resultado: 'ignorado' },
+          'Correo sin regla de facturas',
+        );
+        continue;
+      }
+
+      try {
+        const crudo = await imap.descargar(mensaje.uid);
+        const pdfs = await deps.extraerPDFs(regla, crudo, mensaje.remitente);
+
+        if (pdfs.length === 0) {
+          await deps.marcarEmail({
+            messageId: mensaje.messageId,
+            reglaId: regla.id,
+            fechaCorreo: mensaje.fecha,
+            remitente: mensaje.remitente,
+            asunto: mensaje.asunto,
+            estado: 'ignorado',
+            motivo: 'sin PDF',
+          });
+          logger.info(
+            {
+              messageId: mensaje.messageId,
+              reglaId: regla.id,
+              proveedor: regla.proveedor,
+              resultado: 'ignorado',
+            },
+            'Correo de facturas sin PDF',
+          );
+          continue;
+        }
+
+        for (const pdf of pdfs) {
+          await procesarPDF(deps, lineas, regla, mensaje, pdf);
+          resultado.facturas += 1;
+        }
+
+        await deps.marcarEmail({
+          messageId: mensaje.messageId,
+          reglaId: regla.id,
+          fechaCorreo: mensaje.fecha,
+          remitente: mensaje.remitente,
+          asunto: mensaje.asunto,
+          estado: 'procesado',
+        });
+        await deps.actualizarSincronizacion(regla.id, ahora);
+        logger.info(
+          {
+            messageId: mensaje.messageId,
+            reglaId: regla.id,
+            proveedor: regla.proveedor,
+            resultado: 'procesado',
+          },
+          'Correo de facturas procesado',
+        );
+      } catch (error) {
+        resultado.errores += 1;
+        const motivo = mensajeDeError(error);
+        logger.error(
+          {
+            messageId: mensaje.messageId,
+            reglaId: regla.id,
+            proveedor: regla.proveedor,
+            resultado: 'error',
+            motivo,
+          },
+          'Error al procesar un correo de facturas',
+        );
+
+        try {
+          await deps.marcarEmail({
+            messageId: mensaje.messageId,
+            reglaId: regla.id,
+            fechaCorreo: mensaje.fecha,
+            remitente: mensaje.remitente,
+            asunto: mensaje.asunto,
+            estado: 'error',
+            motivo,
+          });
+        } catch (marcadoError) {
+          logger.error(
+            {
+              messageId: mensaje.messageId,
+              resultado: 'error',
+              motivo: mensajeDeError(marcadoError),
+            },
+            'No se pudo marcar el correo de facturas como error',
+          );
+        }
+      }
+    }
+  } finally {
+    await imap.cerrar();
+  }
+
+  return resultado;
+}
