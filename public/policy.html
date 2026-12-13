@@ -137,8 +137,9 @@
       <ul>
         <li><strong>Google Drive:</strong> guardar y consultar la documentación de la comunidad
           (actas, facturas y otros documentos), en la carpeta que la comunidad tiene configurada.</li>
-        <li><strong>Gmail:</strong> leer los correos y adjuntos de facturas de suministros que la
-          comunidad recibe en su cuenta, y enviar comunicaciones internas a los vecinos.</li>
+        <li><strong>Correo de la comunidad:</strong> leer los correos y adjuntos de facturas de
+          suministros y enviar comunicaciones internas a los vecinos mediante IMAP/SMTP con una
+          contraseña de aplicación de Google. La aplicación no solicita permisos de Gmail por OAuth.</li>
       </ul>
     </section>
 
@@ -180,18 +181,15 @@
               comunidad (actas, facturas y documentos). La aplicación no utiliza Drive para
               fines publicitarios ni para acceder a archivos ajenos a esa carpeta.</td>
           </tr>
-          <tr>
-            <td><code>gmail.readonly</code><br><span class="small">Gmail, solo lectura</span></td>
-            <td>Leer los correos y descargar los adjuntos de facturas de suministros que llegan
-              a la cuenta de la comunidad. No se leen correos personales de los vecinos.</td>
-          </tr>
-          <tr>
-            <td><code>gmail.send</code><br><span class="small">Gmail, envío</span></td>
-            <td>Enviar comunicaciones de la comunidad (avisos, invitaciones y documentación)
-              desde la cuenta de la comunidad. No se envía publicidad de terceros.</td>
-          </tr>
         </tbody>
       </table>
+
+      <p>
+        El correo de la comunidad no se lee con la API de Gmail: se usa <strong>IMAP/SMTP</strong>
+        con una contraseña de aplicación de Google. La aplicación no solicita permisos de Gmail
+        mediante OAuth. El correo se usa solo para facturas de suministros y comunicaciones de la
+        comunidad.
+      </p>
 
       <div class="callout">
         <strong>Uso limitado de datos de Google.</strong>
@@ -205,8 +203,11 @@
 
       <h3>Acceso, conservación y revocación</h3>
       <p>
-        El acceso a Google se realiza mediante OAuth 2.0. El token de actualización se guarda en el servidor de la comunidad, con acceso
-        restringido, y no se comparte con terceros ajenos a la prestación del servicio. Puedes revocar el acceso de la aplicación en cualquier momento
+        El acceso a Google Drive se realiza mediante OAuth 2.0. El token de actualización se
+        guarda en el servidor de la comunidad, con acceso restringido, y no se comparte con
+        terceros ajenos a la prestación del servicio. El correo se lee y se envía por IMAP/SMTP
+        con una contraseña de aplicación de Google. Puedes revocar el acceso de la aplicación en
+        cualquier momento
         desde <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>
         (cuenta de Google de la comunidad).
       </p>
@@ -364,12 +365,9 @@
         <li><strong>Google Drive</strong> (community documentation folder): create, read and manage the
           community's documentation folder (minutes, invoices and documents). We do not use Drive
           for advertising or to access files outside that folder.</li>
-        <li><strong>Gmail read-only</strong> (<code>gmail.readonly</code>): read and download
-          utility invoice emails and attachments received by the community account. We do not
-          read residents' personal mailboxes.</li>
-        <li><strong>Gmail send</strong> (<code>gmail.send</code>): send community communications
-          (notices, invitations and documentation) from the community account. No third-party
-          advertising.</li>
+        <li><strong>Community email:</strong> read utility invoice emails and attachments and
+          send community communications via IMAP/SMTP with a Google app password. The app does
+          not request Gmail OAuth scopes.</li>
       </ul>
       <div class="callout">
         <strong>Limited Use.</strong> Our use of information received from Google APIs will
