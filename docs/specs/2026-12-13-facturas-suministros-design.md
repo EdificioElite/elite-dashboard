@@ -258,13 +258,14 @@ CREATE INDEX IF NOT EXISTS idx_facturas_suministro_email
 `clave` es la clave natural para el *upsert*. Se compone, por orden:
 
 1. `tipo:numero_factura` si el parser leyó el número.
-2. `tipo:referencia:periodo_inicio:periodo_fin` si no.
+2. `tipo:[referencia:]YYYY-MM` si no, usando el mes de `periodo_inicio`
+   (o de `periodo_fin` si falta el inicio).
 
 Ejemplos:
 
 - `electricidad:FE-2026-10-123`
 - `internet:2026-12`
-- `agua:ACS:2026-11-01:2026-11-30`
+- `agua:ACS:2026-11`
 
 `email_message_id` **no** es único: un correo puede traer varias facturas. La
 idempotencia del correo la lleva `emails_procesados`.
