@@ -74,6 +74,47 @@ describe('GET /api/electricidad', () => {
     expect(malo.status).toBe(400);
   });
 
+  it('acepta un rango libre de fechas y agrega por día', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [
+      { cups: 'ES0022000001333432EV1P', fecha: '2026-11-15', kwh: 2 },
+    ]});
+
+    const res = await request(app())
+      .get('/api/electricidad/series?desde=2026-11-01&hasta=2026-11-30')
+      .set('Authorization', `Bearer ${token()}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ desde: '2026-11-01', hasta: '2026-11-30', agregacion: 'dia' });
+    const datos = res.body.lineas.find((l: any) => l.nombre === 'Aerotermia').datos;
+    expect(datos).toHaveLength(30);
+    expect(datos[0].kwh).toBeNull();
+    expect(datos[14]).toEqual({ fecha: '2026-11-15', kwh: 2 });
+  });
+
+  it('agrega por mes un rango libre largo', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [
+      { cups: 'ES0022000001333432EV1P', fecha: '2026-12', kwh: 100 },
+    ]});
+
+    const res = await request(app())
+      .get('/api/electricidad/series?desde=2026-01-01&hasta=2026-12-11')
+      .set('Authorization', `Bearer ${token()}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.agregacion).toBe('mes');
+    const datos = res.body.lineas.find((l: any) => l.nombre === 'Aerotermia').datos;
+    expect(datos).toHaveLength(12);
+    expect(datos[11]).toEqual({ fecha: '2026-12', kwh: 100 });
+  });
+
+  it('rechaza rangos incompletos, inválidos o claves heredadas', async () => {
+    const auth = { Authorization: `Bearer ${token()}` };
+    expect((await request(app()).get('/api/electricidad/series?desde=2026-11-01').set(auth)).status).toBe(400);
+    expect((await request(app()).get('/api/electricidad/series?desde=2026-13-01&hasta=2026-12-11').set(auth)).status).toBe(400);
+    expect((await request(app()).get('/api/electricidad/series?desde=2026-12-11&hasta=2026-11-01').set(auth)).status).toBe(400);
+    expect((await request(app()).get('/api/electricidad/series?rango=toString').set(auth)).status).toBe(400);
+  });
+
   it('agrega 12 meses para 365d', async () => {
     mockQuery
       .mockResolvedValueOnce({ rows: [{ ultimo: '2026-12-11' }] })
