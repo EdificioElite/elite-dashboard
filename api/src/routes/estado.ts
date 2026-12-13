@@ -3,7 +3,9 @@ import { query } from '../db';
 import { config } from '../config';
 import { logger } from '../lib/logger';
 import { authMiddleware } from '../middleware/auth';
-import { requireRole } from '../middleware/roles';
+import { requireAdmin, requireRole } from '../middleware/roles';
+import { rateLimit } from '../middleware/rateLimit';
+import { registrarAuditoria } from '../lib/auditoria';
 import { detectarResets, LecturaPrevia } from '../lib/contadoresIngest';
 import { planificador, EstadoTarea } from '../lib/scheduler';
 
@@ -179,6 +181,38 @@ router.get(
       });
     } catch (err) {
       logger.error({ err }, 'Estado sistema error');
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  },
+);
+
+router.post(
+  '/admin/tareas/:nombre/ejecutar',
+  authMiddleware,
+  requireAdmin,
+  rateLimit(6, 5 * 60 * 1000),
+  async (req: Request, res: Response) => {
+    try {
+      const tarea = planificador.tareas().find((t) => t.nombre === req.params.nombre);
+      if (!tarea) {
+        res.status(404).json({ error: 'Tarea no encontrada' });
+        return;
+      }
+
+      await registrarAuditoria(req, {
+        action: 'tarea.ejecutar',
+        entityType: 'tarea',
+        entityId: tarea.nombre,
+        details: { expresion: tarea.expresion },
+      });
+
+      void planificador.ejecutar(tarea).catch((err) => {
+        logger.error({ err, job: tarea.nombre }, 'Tarea manual fallida');
+      });
+
+      res.status(202).json({ status: 'encolada', nombre: tarea.nombre });
+    } catch (err) {
+      logger.error({ err }, 'Ejecutar tarea error');
       res.status(500).json({ error: 'Error interno del servidor' });
     }
   },

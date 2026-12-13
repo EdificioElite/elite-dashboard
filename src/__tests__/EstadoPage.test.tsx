@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { apiFetch } from '../api/client';
+import { useAuthStore } from '../store/auth';
 import EstadoPage from '../pages/EstadoPage';
 
 vi.mock('../api/client', () => ({ apiFetch: vi.fn() }));
@@ -24,7 +26,21 @@ const foto = (over: any = {}) => ({
 });
 
 describe('EstadoPage', () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    useAuthStore.setState({ user: null, loading: false });
+  });
+
+  const tarea = {
+    nombre: 'datadis-consumo',
+    expresion: '0 6 * * *',
+    ultimaEjecucion: '2026-12-13T05:00:00.000Z',
+    ultimoIntento: '2026-12-13T05:00:00.000Z',
+    duracionMs: 1500,
+    ultimoOutcome: 'success' as const,
+    enCurso: false,
+    ultimoError: null,
+  };
 
   it('pinta resumen, tabla y chips', async () => {
     vi.mocked(apiFetch).mockResolvedValue(foto());
@@ -65,6 +81,38 @@ describe('EstadoPage', () => {
     expect(within(tabla).getByText('0 6 * * *')).toBeInTheDocument();
     expect(within(tabla).getByText('1.5 s')).toBeInTheDocument();
     expect(within(tabla).getByText('OK')).toBeInTheDocument();
+  });
+
+  it('permite a un admin ejecutar una tarea', async () => {
+    useAuthStore.setState({
+      user: { id: 1, vecino_piso: '1A', email: 'admin@elite.com', role: 'admin', ultima_conexion: null, ultima_consulta_ha: null },
+      loading: false,
+    });
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).includes('/ejecutar')) return Promise.resolve({ status: 'encolada' } as any);
+      return Promise.resolve(foto({ tareas: [tarea] }) as any);
+    });
+
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('datadis-consumo')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Ejecutar' }));
+
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith(
+      '/admin/tareas/datadis-consumo/ejecutar',
+      { method: 'POST' },
+    ));
+  });
+
+  it('no muestra el botón de ejecutar a directiva', async () => {
+    useAuthStore.setState({
+      user: { id: 2, vecino_piso: '2A', email: 'directiva@elite.com', role: 'directiva', ultima_conexion: null, ultima_consulta_ha: null },
+      loading: false,
+    });
+    vi.mocked(apiFetch).mockResolvedValue(foto({ tareas: [tarea] }) as any);
+
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('datadis-consumo')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Ejecutar' })).not.toBeInTheDocument();
   });
 
   it('muestra el aviso si la ingesta está parada', async () => {
