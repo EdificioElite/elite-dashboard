@@ -45,6 +45,41 @@ describe('ElectricidadPage', () => {
     await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/electricidad/series?rango=90d'));
   });
 
+  it('muestra el estado vacío si no hay datos', async () => {
+    vi.mocked(apiFetch).mockImplementation((url) =>
+      Promise.resolve(String(url).includes('resumen')
+        ? { generadoEn: '2026-12-13T12:00:00.000Z', ultimoDato: null, lineas: [] }
+        : { ...series, desde: null, hasta: null, lineas: [] }));
+    render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('Todavía no hay datos de consumo eléctrico.')).toBeInTheDocument());
+  });
+
+  it('ignora la respuesta antigua al cambiar de rango', async () => {
+    let resolve90: (value: any) => void = () => {};
+    let resolve365: (value: any) => void = () => {};
+    const p90 = new Promise((resolve) => { resolve90 = resolve; });
+    const p365 = new Promise((resolve) => { resolve365 = resolve; });
+
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      const u = String(url);
+      if (u.includes('resumen')) return Promise.resolve(resumen);
+      if (u.includes('90d')) return p90 as any;
+      if (u.includes('365d')) return p365 as any;
+      return Promise.resolve(series);
+    });
+
+    render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /90 días/i }));
+    await userEvent.click(screen.getByRole('button', { name: /12 meses/i }));
+
+    resolve365({ ...series, rango: '365d', agregacion: 'mes', lineas: [{ ...series.lineas[0], datos: [{ fecha: '2026-12', kwh: 5 }] }] });
+    resolve90({ ...series, rango: '90d', agregacion: 'dia', lineas: [{ ...series.lineas[0], datos: [{ fecha: '2026-12-11', kwh: 1 }] }] });
+
+    await waitFor(() => expect(screen.getByText(/mensual/)).toBeInTheDocument());
+    expect(screen.queryByText(/diaria/)).not.toBeInTheDocument();
+  });
+
   it('muestra error y permite reintentar', async () => {
     vi.mocked(apiFetch).mockRejectedValue(new Error('boom'));
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);

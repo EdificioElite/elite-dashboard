@@ -5,6 +5,11 @@ import {
 } from '../lib/datadis';
 
 vi.mock('../db', () => ({ query: vi.fn(), pool: {} }));
+vi.mock('../lib/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+import { logger } from '../lib/logger';
 
 describe('normalizarFila', () => {
   it('convierte 24:00 en la hora 24 del mismo día', () => {
@@ -94,5 +99,29 @@ describe('sincronizarConsumoElectrico', () => {
     const queryImpl = vi.fn().mockResolvedValueOnce({ rows: [{ max: '2026-12-10' }] }).mockResolvedValue({ rows: [] });
     const resumen = await sincronizarConsumoElectrico({ ahora: new Date('2026-12-13T05:00:00Z'), fetchImpl: fetchImpl as unknown as typeof fetch, queryImpl: queryImpl as any });
     expect(resumen).toMatchObject({ cups: 3, filas: 3, errores: [] });
+  });
+
+  it('avisa y guarda un CUPS desconocido', async () => {
+    const extra = 'ES999';
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes('login')) return new Response('tok', { status: 200 });
+      if (url.includes('get-supplies')) {
+        return new Response(JSON.stringify([
+          { cups: LINEAS[0].cups, distributorCode: '5' },
+          { cups: extra, distributorCode: '5' },
+        ]), { status: 200 });
+      }
+      const cups = new URL(url).searchParams.get('cups');
+      return new Response(JSON.stringify([{ cups, date: '2026/12/11', time: '01:00', consumptionKWh: 1, obtainMethod: 'Real', surplusEnergyKWh: 0, generationEnergyKWh: 0, selfConsumptionEnergyKWh: 0 }]), { status: 200 });
+    });
+    const queryImpl = vi.fn().mockResolvedValueOnce({ rows: [{ max: '2026-12-10' }] }).mockResolvedValue({ rows: [] });
+
+    const resumen = await sincronizarConsumoElectrico({ ahora: new Date('2026-12-13T05:00:00Z'), fetchImpl: fetchImpl as unknown as typeof fetch, queryImpl: queryImpl as any });
+
+    expect(resumen.cups).toBe(2);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ cups: extra }),
+      expect.stringContaining('desconocido'),
+    );
   });
 });

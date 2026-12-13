@@ -31,6 +31,7 @@ describe('GET /api/electricidad', () => {
         { cups: 'ES0022000001333432EV1P', fecha: '2026-12-11', kwh: 226.4, estimadas: 0 },
         { cups: 'ES0022000001333432EV1P', fecha: '2026-12-10', kwh: 231.8, estimadas: 0 },
         { cups: 'ES0022000001333429EZ1P', fecha: '2026-12-11', kwh: 10, estimadas: 3 },
+        { cups: 'ES999', fecha: '2026-12-11', kwh: 5, estimadas: 0 },
       ]})
       .mockResolvedValueOnce({ rows: [{ cups: 'ES0022000001333432EV1P', mes: 3120.5, mes_anterior: 2980.1 }] });
 
@@ -40,11 +41,12 @@ describe('GET /api/electricidad', () => {
     const aerotermia = res.body.lineas.find((l: any) => l.nombre === 'Aerotermia');
     expect(aerotermia).toMatchObject({ kwhUltimoDia: 226.4, kwhDiaAnterior: 231.8, metodo: 'Real', horasEstimadas: 0 });
     expect(aerotermia.ultimoDia).toBe('2026-12-11');
-    expect(res.body.lineas).toHaveLength(4);
+    expect(res.body.lineas).toHaveLength(5);
     expect(res.body.lineas.find((l: any) => l.nombre === 'Socorro').kwhUltimoDia).toBeNull();
     expect(res.body.lineas.find((l: any) => l.nombre === 'Garaje')).toMatchObject({
       metodo: 'Estimada', horasEstimadas: 3,
     });
+    expect(res.body.lineas.find((l: any) => l.cups === 'ES999').nombre).toBe('CUPS S999');
   });
 
   it('devuelve las cuatro líneas vacías si no hay datos', async () => {

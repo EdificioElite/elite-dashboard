@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api/client';
 import ElectricidadChart, { SerieLinea } from '../components/ElectricidadChart';
 
@@ -50,12 +50,25 @@ function fechaCompleta(fecha: string | null): string {
   return `${dia}/${mes}/${año}`;
 }
 
+function Cabecera() {
+  return (
+    <div>
+      <p className="eyebrow">Edificio</p>
+      <h1 className="font-display text-[38px] font-medium text-cocoa mt-1" style={{ letterSpacing: '-0.02em' }}>
+        Electricidad
+      </h1>
+      <p className="text-sm text-cocoa/60 mt-1">Consumo eléctrico de las zonas comunes.</p>
+    </div>
+  );
+}
+
 export default function ElectricidadPage() {
   const [resumen, setResumen] = useState<Resumen | null>(null);
   const [series, setSeries] = useState<Series | null>(null);
   const [rango, setRango] = useState<Rango>('30d');
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(false);
+  const peticionSerie = useRef(0);
 
   const cargarResumen = useCallback(() => {
     setError(false);
@@ -67,9 +80,14 @@ export default function ElectricidadPage() {
   }, []);
 
   const cargarSeries = useCallback(() => {
+    const peticion = ++peticionSerie.current;
     apiFetch<Series>(`/electricidad/series?rango=${rango}`)
-      .then(setSeries)
-      .catch(() => setError(true));
+      .then((datos) => {
+        if (peticion === peticionSerie.current) setSeries(datos);
+      })
+      .catch(() => {
+        if (peticion === peticionSerie.current) setError(true);
+      });
   }, [rango]);
 
   useEffect(() => {
@@ -112,16 +130,21 @@ export default function ElectricidadPage() {
     );
   }
 
+  if (!resumen.ultimoDato) {
+    return (
+      <div className="page-in">
+        <main className="max-w-[1180px] mx-auto px-6 flex flex-col gap-[22px] pb-10">
+          <Cabecera />
+          <p className="text-sm text-cocoa/60">Todavía no hay datos de consumo eléctrico.</p>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="page-in">
       <main className="max-w-[1180px] mx-auto px-6 flex flex-col gap-[22px] pb-10">
-        <div>
-          <p className="eyebrow">Edificio</p>
-          <h1 className="font-display text-[38px] font-medium text-cocoa mt-1" style={{ letterSpacing: '-0.02em' }}>
-            Electricidad
-          </h1>
-          <p className="text-sm text-cocoa/60 mt-1">Consumo eléctrico de las zonas comunes.</p>
-        </div>
+        <Cabecera />
 
         <p className="text-xs text-cocoa/50">
           Datos de Datadis. Último dato: {fechaCompleta(resumen.ultimoDato)}. Se actualiza cada

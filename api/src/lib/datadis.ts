@@ -219,6 +219,14 @@ export async function sincronizarConsumoElectrico(opciones: {
       logger.warn({ cups: linea.cups, nombre: linea.nombre }, 'CUPS del mapa ausente en Datadis');
     }
   }
+  for (const supply of supplies) {
+    if (!POR_CUPS.has(supply.cups)) {
+      logger.warn(
+        { cups: supply.cups, nombre: lineaDe(supply.cups).nombre },
+        'CUPS desconocido en Datadis; se guarda con nombre de respaldo',
+      );
+    }
+  }
 
   const resumen: ResumenSincronizacion = {
     cups: 0,

@@ -992,10 +992,12 @@ Expected: sin warnings ni errores.
 1. Mergear el PR del dashboard y la PR de release de release-please
    (cerrar/reabrir para disparar CI si hace falta).
 2. Verificar la imagen `ghcr.io/edificioelite/elite-dashboard/api:<versión>`.
-3. PR en `portainer-compose` con el tag nuevo; mergear y esperar el
+3. **Antes de tocar el tag**, añadir `DATADIS_USER` y `DATADIS_PASSWORD` al
+   entorno del stack de producción en Portainer. La API no arranca sin ellas
+   con el planificador activo; si se despliega la imagen primero, el
+   contenedor entra en crash-loop y tumba toda la API.
+4. PR en `portainer-compose` con el tag nuevo; mergear y esperar el
    auto-deploy de Portainer.
-4. Añadir `DATADIS_USER` y `DATADIS_PASSWORD` al entorno del stack de
-   producción en Portainer.
 5. Esperar a que `/api/health` devuelva la versión nueva.
 
 - [ ] **Step 6: Copiar el histórico**
