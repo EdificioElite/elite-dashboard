@@ -193,6 +193,10 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const id = String(req.params.id ?? '');
+      if (!UUID_RE.test(id)) {
+        res.status(404).json({ error: 'Factura no encontrada' });
+        return;
+      }
 
       const result = await query(
         'SELECT drive_file_id, nombre_archivo FROM facturas_suministro WHERE id = $1',
@@ -210,6 +214,10 @@ router.get(
         return;
       }
 
+      // El stream se obtiene ANTES de tocar las cabeceras: si Drive falla, la
+      // respuesta sigue siendo un JSON de error y no un PDF corrupto.
+      const stream = await getPDFStream(factura.drive_file_id);
+
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader(
         'Content-Disposition',
@@ -217,9 +225,9 @@ router.get(
       );
       res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
 
+      // Solo cuenta como descarga si el PDF se ha podido abrir.
       facturasSuministrosDescargasTotal.inc({ client: clientFromRequest(req) });
 
-      const stream = await getPDFStream(factura.drive_file_id);
       stream.pipe(res);
     } catch (err) {
       logger.error(err, 'Download factura suministro PDF error');

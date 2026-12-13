@@ -118,3 +118,44 @@ it('descarga el PDF con su nombre y cuenta la descarga', async () => {
   expect(mockGetPDFStream).toHaveBeenCalledWith('drive-1');
   expect(await descargas()).toBe(antes + 1);
 });
+
+it('la descarga sin PDF de una factura real devuelve 404', async () => {
+  mockQuery.mockResolvedValueOnce({
+    rows: [{ drive_file_id: null, nombre_archivo: null }],
+  });
+  const res = await request(app())
+    .get('/api/facturas-suministros/7c9e6679-7425-40de-944b-e07fc1f90ae7/descargar')
+    .set('Authorization', `Bearer ${token}`);
+
+  expect(res.status).toBe(404);
+  expect(mockQuery).toHaveBeenCalledTimes(1);
+  expect(mockGetPDFStream).not.toHaveBeenCalled();
+});
+
+it('la descarga con un id que no es uuid devuelve 404 sin consultar la base', async () => {
+  const res = await request(app())
+    .get('/api/facturas-suministros/1/descargar')
+    .set('Authorization', `Bearer ${token}`);
+
+  expect(res.status).toBe(404);
+  expect(mockQuery).not.toHaveBeenCalled();
+  expect(mockGetPDFStream).not.toHaveBeenCalled();
+});
+
+it('si Drive falla responde JSON 500, no un PDF, y no cuenta la descarga', async () => {
+  mockQuery.mockResolvedValueOnce({
+    rows: [{ drive_file_id: 'drive-roto', nombre_archivo: 'factura.pdf' }],
+  });
+  mockGetPDFStream.mockRejectedValueOnce(new Error('drive caído'));
+
+  const antes = await descargas();
+  const res = await request(app())
+    .get('/api/facturas-suministros/7c9e6679-7425-40de-944b-e07fc1f90ae7/descargar')
+    .set('Authorization', `Bearer ${token}`);
+
+  expect(res.status).toBe(500);
+  expect(res.headers['content-type']).toContain('application/json');
+  expect(res.headers['content-disposition']).toBeUndefined();
+  expect(res.body).toEqual({ error: 'Error al descargar el archivo' });
+  expect(await descargas()).toBe(antes);
+});
