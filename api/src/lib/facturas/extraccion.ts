@@ -43,6 +43,13 @@ function esRespuestaPDF(respuesta: Response): boolean {
   return tipo === '' || tipo.includes('pdf') || tipo.includes('octet-stream');
 }
 
+function longitudDeclarada(respuesta: Response): number | null {
+  const cabecera = respuesta.headers.get('content-length');
+  if (cabecera === null) return null;
+  const longitud = Number.parseInt(cabecera, 10);
+  return Number.isFinite(longitud) && longitud >= 0 ? longitud : null;
+}
+
 /**
  * Sigue el primer enlace que casa con `selector`, lo descarga y comprueba que
  * es un PDF real (content-type compatible y firma `%PDF`). Devuelve `null` si
@@ -69,8 +76,12 @@ export async function extraerPDFDeEnlace(
     });
     if (!respuesta.ok || !esRespuestaPDF(respuesta)) return null;
 
+    const limite = maxMb * BYTES_POR_MB;
+    const declarada = longitudDeclarada(respuesta);
+    if (declarada !== null && declarada > limite) return null;
+
     const contenido = Buffer.from(await respuesta.arrayBuffer());
-    if (contenido.length === 0 || contenido.length > maxMb * BYTES_POR_MB) return null;
+    if (contenido.length === 0 || contenido.length > limite) return null;
     if (contenido.subarray(0, FIRMA_PDF.length).toString('latin1') !== FIRMA_PDF) return null;
 
     return { nombre: nombreDesdeUrl(url), contenido };
