@@ -1,0 +1,142 @@
+import cron from 'node-cron';
+import { PoolClient } from 'pg';
+import { pool } from '../db';
+import { config } from '../config';
+import { logger } from './logger';
+import {
+  tareasEjecucionesTotal,
+  tareasUltimaEjecucionTimestamp,
+  tareasDuracionSegundos,
+  tareasEnCurso,
+} from './metrics';
+
+const LOCK_NAMESPACE = 'dashboard-tareas';
+
+export interface TareaProgramada {
+  nombre: string;
+  expresion: string;
+  handler: () => Promise<void>;
+}
+
+export interface Planificador {
+  registrarTarea(tarea: TareaProgramada): void;
+  iniciar(): void;
+  detener(): void;
+  ejecutar(tarea: TareaProgramada): Promise<void>;
+  tareas(): TareaProgramada[];
+}
+
+interface Dependencias {
+  pool?: { connect: () => Promise<PoolClient> };
+  cron?: typeof cron;
+  timezone?: string;
+}
+
+export function crearPlanificador(deps: Dependencias = {}): Planificador {
+  const db = deps.pool ?? pool;
+  const cronLib = deps.cron ?? cron;
+  const timezone = deps.timezone ?? config.schedulerTimezone;
+  const tareasRegistradas = new Map<string, TareaProgramada>();
+  const programadas: Array<{ stop: () => void }> = [];
+  let iniciado = false;
+
+  function registrarTarea(tarea: TareaProgramada): void {
+    if (tareasRegistradas.has(tarea.nombre)) {
+      throw new Error(`Tarea duplicada: ${tarea.nombre}`);
+    }
+    if (!cronLib.validate(tarea.expresion)) {
+      throw new Error(`Expresión cron inválida para ${tarea.nombre}: ${tarea.expresion}`);
+    }
+    tareasRegistradas.set(tarea.nombre, tarea);
+  }
+
+  async function ejecutar(tarea: TareaProgramada): Promise<void> {
+    let cliente: PoolClient | null = null;
+    let bloqueada = false;
+
+    try {
+      cliente = await db.connect();
+      const resultado = await cliente.query(
+        'SELECT pg_try_advisory_lock(hashtext($1), hashtext($2)) AS locked',
+        [LOCK_NAMESPACE, tarea.nombre],
+      );
+      bloqueada = resultado.rows[0]?.locked === true;
+
+      if (!bloqueada) {
+        tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'skipped' });
+        logger.warn({ job: tarea.nombre }, 'Tarea omitida: ya en ejecución');
+        return;
+      }
+
+      const inicio = Date.now();
+      tareasEnCurso.set({ job: tarea.nombre }, 1);
+      logger.info({ job: tarea.nombre }, 'Tarea iniciada');
+
+      try {
+        await tarea.handler();
+        const duracionMs = Date.now() - inicio;
+        tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'success' });
+        tareasUltimaEjecucionTimestamp.set({ job: tarea.nombre }, Date.now() / 1000);
+        tareasDuracionSegundos.set({ job: tarea.nombre }, duracionMs / 1000);
+        logger.info({ job: tarea.nombre, durationMs: duracionMs }, 'Tarea completada');
+      } catch (err) {
+        const duracionMs = Date.now() - inicio;
+        tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'error' });
+        tareasUltimaEjecucionTimestamp.set({ job: tarea.nombre }, Date.now() / 1000);
+        tareasDuracionSegundos.set({ job: tarea.nombre }, duracionMs / 1000);
+        logger.error({ err, job: tarea.nombre, durationMs: duracionMs }, 'Tarea fallida');
+      } finally {
+        tareasEnCurso.set({ job: tarea.nombre }, 0);
+      }
+    } catch (err) {
+      tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'error' });
+      logger.error({ err, job: tarea.nombre }, 'Tarea fallida al obtener o liberar el lock');
+    } finally {
+      if (cliente) {
+        if (bloqueada) {
+          try {
+            await cliente.query(
+              'SELECT pg_advisory_unlock(hashtext($1), hashtext($2))',
+              [LOCK_NAMESPACE, tarea.nombre],
+            );
+          } catch (err) {
+            logger.error({ err, job: tarea.nombre }, 'Tarea: fallo al liberar el lock');
+          }
+        }
+        cliente.release();
+      }
+    }
+  }
+
+  function iniciar(): void {
+    if (iniciado) return;
+    for (const tarea of tareasRegistradas.values()) {
+      programadas.push(
+        cronLib.schedule(
+          tarea.expresion,
+          () => {
+            void ejecutar(tarea);
+          },
+          { timezone },
+        ),
+      );
+    }
+    iniciado = true;
+    logger.info({ tareas: tareasRegistradas.size, timezone }, 'Planificador iniciado');
+  }
+
+  function detener(): void {
+    for (const tarea of programadas) tarea.stop();
+    programadas.length = 0;
+    iniciado = false;
+    logger.info('Planificador detenido');
+  }
+
+  return {
+    registrarTarea,
+    iniciar,
+    detener,
+    ejecutar,
+    tareas: () => [...tareasRegistradas.values()],
+  };
+}
