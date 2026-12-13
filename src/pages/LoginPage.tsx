@@ -144,6 +144,12 @@ export default function LoginPage() {
           </a>
         </div>
 
+        <div className="mt-3 text-center">
+          <a href="/policy" className="text-xs text-cocoa/40 hover:text-accent">
+            Política de privacidad
+          </a>
+        </div>
+
       </div>
     </div>
   );
