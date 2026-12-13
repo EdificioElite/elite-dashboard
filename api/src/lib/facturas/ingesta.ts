@@ -3,6 +3,12 @@ import { ensureFolderPath, uploadFacturaPDF } from '../googleDrive';
 import { crearClienteImap } from '../imapClient';
 import type { ImapClient, MensajeImap } from '../imapClient';
 import { logger } from '../logger';
+import {
+  facturasEmailsTotal,
+  facturasIngestasTotal,
+  facturasParserErroresTotal,
+  facturasPdfsTotal,
+} from '../metrics';
 import { extraerPDFDeEnlace, extraerPDFsAdjuntos } from './extraccion';
 import type { FuncionFetch } from './extraccion';
 import { getParser } from './parsers';
@@ -260,7 +266,10 @@ async function procesarPDF(
   pdf: PDFExtraido,
 ): Promise<void> {
   const parser = getParser(regla.parser);
-  if (!parser) throw new Error(`Parser desconocido: ${regla.parser}`);
+  if (!parser) {
+    facturasParserErroresTotal.inc({ tipo: regla.tipo, parser: regla.parser });
+    throw new Error(`Parser desconocido: ${regla.parser}`);
+  }
 
   // El parser necesita el contexto antes de leer las fechas del PDF, así que
   // el nombre provisional es el de respaldo (`tipo-<messageId>.pdf`); el
@@ -276,7 +285,13 @@ async function procesarPDF(
       messageId: mensaje.messageId,
     }),
   };
-  const datos: DatosFactura = await parser.parse(pdf.contenido, contexto);
+  let datos: DatosFactura;
+  try {
+    datos = await parser.parse(pdf.contenido, contexto);
+  } catch (error) {
+    facturasParserErroresTotal.inc({ tipo: regla.tipo, parser: regla.parser });
+    throw error;
+  }
 
   const linea = resolverLinea(lineas, regla.tipo, datos.referencia);
   const clave = construirClave({
@@ -295,9 +310,20 @@ async function procesarPDF(
   const carpeta = linea?.carpetaDrive ?? regla.tipo;
   // Reutiliza el PDF ya archivado si esta factura se registró en una pasada
   // anterior: un correo reintentado no debe duplicar ficheros en Drive.
-  const driveFileId =
-    (await deps.obtenerDriveFileId(clave)) ??
-    (await deps.subirPDF(pdf.contenido, nombreArchivo, carpeta));
+  const driveExistente = await deps.obtenerDriveFileId(clave);
+  let driveFileId: string;
+  if (driveExistente) {
+    driveFileId = driveExistente;
+    facturasPdfsTotal.inc({ resultado: 'reutilizado' });
+  } else {
+    try {
+      driveFileId = await deps.subirPDF(pdf.contenido, nombreArchivo, carpeta);
+      facturasPdfsTotal.inc({ resultado: 'subido' });
+    } catch (error) {
+      facturasPdfsTotal.inc({ resultado: 'error' });
+      throw error;
+    }
+  }
 
   const estado =
     datos.confianza === 'alta' && linea !== null ? 'procesada' : 'revisar';
@@ -329,6 +355,7 @@ async function procesarPDF(
     motivoEstado,
     datos: datos.datos,
   });
+  facturasIngestasTotal.inc({ tipo: regla.tipo });
 }
 
 /**
@@ -393,6 +420,7 @@ export async function ingestarFacturas(
             { messageId: mensaje.messageId, resultado: 'ignorado' },
             'Correo sin regla de facturas',
           );
+          facturasEmailsTotal.inc({ resultado: 'ignorado' });
           continue;
         }
 
@@ -418,6 +446,7 @@ export async function ingestarFacturas(
             },
             'Correo de facturas sin PDF',
           );
+          facturasEmailsTotal.inc({ resultado: 'ignorado' });
           continue;
         }
 
@@ -444,8 +473,10 @@ export async function ingestarFacturas(
           },
           'Correo de facturas procesado',
         );
+        facturasEmailsTotal.inc({ resultado: 'procesado' });
       } catch (error) {
         resultado.errores += 1;
+        facturasEmailsTotal.inc({ resultado: 'error' });
         const motivo = mensajeDeError(error);
         logger.error(
           {

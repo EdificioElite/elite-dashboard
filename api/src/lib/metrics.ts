@@ -90,6 +90,42 @@ export const contadoresIngestTotal = new Counter({
   labelNames: ['outcome'],
 });
 
+export const facturasEmailsTotal = new Counter({
+  name: 'dashboard_facturas_emails_total',
+  help: 'Correos de facturas procesados',
+  labelNames: ['resultado'],
+});
+
+export const facturasIngestasTotal = new Counter({
+  name: 'dashboard_facturas_ingestas_total',
+  help: 'Facturas registradas',
+  labelNames: ['tipo'],
+});
+
+export const facturasParserErroresTotal = new Counter({
+  name: 'dashboard_facturas_parser_errores_total',
+  help: 'Errores de parser al leer un PDF de factura',
+  labelNames: ['tipo', 'parser'],
+});
+
+export const facturasPdfsTotal = new Counter({
+  name: 'dashboard_facturas_pdfs_total',
+  help: 'PDFs de facturas subidos o reutilizados',
+  labelNames: ['resultado'],
+});
+
+export const facturasSuministrosDescargasTotal = new Counter({
+  name: 'dashboard_facturas_suministros_descargas_total',
+  help: 'Total de descargas de PDFs de facturas de suministros',
+  labelNames: ['client'],
+});
+
+export const adminReglasTotal = new Counter({
+  name: 'dashboard_admin_reglas_total',
+  help: 'Total de acciones de admin sobre reglas y líneas de suministros',
+  labelNames: ['action'],
+});
+
 export const contadoresFaltantes = new Gauge({
   name: 'dashboard_contadores_faltantes',
   help: 'Contador esperado ausente en la última ingesta (1 = falta)',

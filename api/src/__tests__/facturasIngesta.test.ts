@@ -37,6 +37,13 @@ vi.mock('../lib/facturas/parsers', () => ({
 
 import { getParser } from '../lib/facturas/parsers';
 import { construirClave, construirNombreArchivo, ingestarFacturas } from '../lib/facturas/ingesta';
+import { register } from 'prom-client';
+import {
+  facturasEmailsTotal,
+  facturasIngestasTotal,
+  facturasParserErroresTotal,
+  facturasPdfsTotal,
+} from '../lib/metrics';
 
 const regla = {
   id: 1, nombre: 'Internet Excom', activa: true, tipo: 'internet', proveedor: 'excom',
@@ -249,5 +256,55 @@ describe('ingestarFacturas: estados y limpieza', () => {
     expect(construirNombreArchivo({
       periodoInicio: null, periodoFin: null, tipo: 'internet', messageId: '<a/b@c>',
     })).toBe('internet-a-b@c.pdf');
+  });
+});
+
+describe('ingestarFacturas: métricas', () => {
+  beforeEach(() => register.resetMetrics());
+
+  it('cuenta el correo procesado, la factura y el PDF subido', async () => {
+    const d = deps();
+    await ingestarFacturas(d);
+
+    const emails = (await facturasEmailsTotal.get()).values;
+    expect(emails.find((v) => v.labels.resultado === 'procesado')?.value).toBe(1);
+
+    const ingestas = (await facturasIngestasTotal.get()).values;
+    expect(ingestas.find((v) => v.labels.tipo === 'internet')?.value).toBe(1);
+
+    const pdfs = (await facturasPdfsTotal.get()).values;
+    expect(pdfs.find((v) => v.labels.resultado === 'subido')?.value).toBe(1);
+  });
+
+  it('cuenta el PDF reutilizado y el correo ignorado sin regla', async () => {
+    await ingestarFacturas(deps({ obtenerDriveFileId: vi.fn(async () => 'pdf-existente') }));
+
+    const pdfs = (await facturasPdfsTotal.get()).values;
+    expect(pdfs.find((v) => v.labels.resultado === 'reutilizado')?.value).toBe(1);
+
+    register.resetMetrics();
+    await ingestarFacturas(deps({
+      cargarReglas: vi.fn(async () => []),
+      crearImap: vi.fn(async () => ({
+        buscar: vi.fn(async () => [{ uid: 1, messageId: '<a@b>', remitente: 'otro@x.es', asunto: 'Nada', fecha: new Date('2026-12-02'), uidValidity: 1n, carpeta: 'INBOX' }]),
+        descargar: vi.fn(),
+        cerrar: vi.fn(async () => {}),
+      })),
+    }));
+    const emails = (await facturasEmailsTotal.get()).values;
+    expect(emails.find((v) => v.labels.resultado === 'ignorado')?.value).toBe(1);
+  });
+
+  it('cuenta el error de parser y el correo con error', async () => {
+    parserFake.modo = 'error';
+    await ingestarFacturas(deps());
+
+    const errores = (await facturasParserErroresTotal.get()).values;
+    expect(
+      errores.find((v) => v.labels.tipo === 'internet' && v.labels.parser === 'excom-internet')?.value,
+    ).toBe(1);
+
+    const emails = (await facturasEmailsTotal.get()).values;
+    expect(emails.find((v) => v.labels.resultado === 'error')?.value).toBe(1);
   });
 });

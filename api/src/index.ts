@@ -12,6 +12,8 @@ registrarTareas(planificador, {
   schedulerEnabled: config.schedulerEnabled,
   datadisUser: config.datadisUser,
   datadisPassword: config.datadisPassword,
+  imapUser: config.imapUser,
+  imapPass: config.imapPass,
 });
 
 const server = app.listen(config.port, () => {

@@ -11,6 +11,12 @@ import {
   contadoresDesactualizados,
   contadoresResetsTotal,
   contadoresUltimaIngestaTimestamp,
+  facturasEmailsTotal,
+  facturasIngestasTotal,
+  facturasParserErroresTotal,
+  facturasPdfsTotal,
+  facturasSuministrosDescargasTotal,
+  adminReglasTotal,
 } from '../lib/metrics';
 
 describe('metrics', () => {
@@ -65,5 +71,45 @@ describe('metrics', () => {
 
     const faltantes = (await contadoresFaltantes.get()).values;
     expect(faltantes.find((v) => v.labels.device_identification === '72569463')?.value).toBe(1);
+  });
+
+  it('expone las métricas del pipeline de facturas', async () => {
+    facturasEmailsTotal.inc({ resultado: 'procesado' });
+    facturasEmailsTotal.inc({ resultado: 'ignorado' });
+    facturasIngestasTotal.inc({ tipo: 'internet' });
+    facturasParserErroresTotal.inc({ tipo: 'electricidad', parser: 'iberdrola-electricidad' });
+    facturasPdfsTotal.inc({ resultado: 'subido' });
+    facturasPdfsTotal.inc({ resultado: 'reutilizado' });
+
+    const emails = (await facturasEmailsTotal.get()).values;
+    expect(emails.find((v) => v.labels.resultado === 'procesado')?.value).toBe(1);
+    expect(emails.find((v) => v.labels.resultado === 'ignorado')?.value).toBe(1);
+
+    const ingestas = (await facturasIngestasTotal.get()).values;
+    expect(ingestas.find((v) => v.labels.tipo === 'internet')?.value).toBe(1);
+
+    const errores = (await facturasParserErroresTotal.get()).values;
+    expect(
+      errores.find(
+        (v) => v.labels.tipo === 'electricidad' && v.labels.parser === 'iberdrola-electricidad',
+      )?.value,
+    ).toBe(1);
+
+    const pdfs = (await facturasPdfsTotal.get()).values;
+    expect(pdfs.find((v) => v.labels.resultado === 'subido')?.value).toBe(1);
+    expect(pdfs.find((v) => v.labels.resultado === 'reutilizado')?.value).toBe(1);
+  });
+
+  it('expone descargas de facturas de suministros y acciones sobre reglas', async () => {
+    facturasSuministrosDescargasTotal.inc({ client: 'dashboard' });
+    adminReglasTotal.inc({ action: 'crear' });
+    adminReglasTotal.inc({ action: 'editar' });
+
+    const descargas = (await facturasSuministrosDescargasTotal.get()).values;
+    expect(descargas.find((v) => v.labels.client === 'dashboard')?.value).toBe(1);
+
+    const acciones = (await adminReglasTotal.get()).values;
+    expect(acciones.find((v) => v.labels.action === 'crear')?.value).toBe(1);
+    expect(acciones.find((v) => v.labels.action === 'editar')?.value).toBe(1);
   });
 });

@@ -7,7 +7,14 @@ const planificador = () => ({ registrarTarea: vi.fn() }) as any;
 describe('registrarTareas', () => {
   it('registra datadis-consumo a las 06:00 con credenciales', () => {
     const p = planificador();
-    registrarTareas(p, { schedulerEnabled: true, datadisUser: 'u', datadisPassword: 'p', handlerDatadis: vi.fn() });
+    registrarTareas(p, {
+      schedulerEnabled: true,
+      datadisUser: 'u',
+      datadisPassword: 'p',
+      handlerDatadis: vi.fn(),
+      imapUser: '',
+      imapPass: '',
+    });
     expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({
       nombre: 'datadis-consumo', expresion: '0 6 * * *',
     }));
@@ -15,8 +22,20 @@ describe('registrarTareas', () => {
 
   it('no registra sin credenciales o con el planificador apagado', () => {
     const p = planificador();
-    registrarTareas(p, { schedulerEnabled: true, datadisUser: '', datadisPassword: 'p' });
-    registrarTareas(p, { schedulerEnabled: false, datadisUser: 'u', datadisPassword: 'p' });
+    registrarTareas(p, {
+      schedulerEnabled: true,
+      datadisUser: '',
+      datadisPassword: 'p',
+      imapUser: '',
+      imapPass: 'p',
+    });
+    registrarTareas(p, {
+      schedulerEnabled: false,
+      datadisUser: 'u',
+      datadisPassword: 'p',
+      imapUser: 'u',
+      imapPass: 'p',
+    });
     expect(p.registrarTarea).not.toHaveBeenCalled();
   });
 
@@ -30,7 +49,56 @@ describe('registrarTareas', () => {
       datadisUser: 'u',
       datadisPassword: 'p',
       handlerDatadis: vi.fn(),
+      imapUser: '',
+      imapPass: '',
     });
     expect(p.estado().map((t) => t.nombre)).toContain('datadis-consumo');
+  });
+
+  it('registra facturas-email cada hora al minuto 5 con credenciales IMAP', () => {
+    const p = planificador();
+    registrarTareas(p, { schedulerEnabled: true, imapUser: 'u', imapPass: 'p', handlerFacturas: vi.fn() });
+    expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({
+      nombre: 'facturas-email', expresion: '5 * * * *',
+    }));
+  });
+
+  it('registra datadis y facturas de forma independiente', () => {
+    const p = planificador();
+    registrarTareas(p, {
+      schedulerEnabled: true,
+      datadisUser: 'u', datadisPassword: 'p', handlerDatadis: vi.fn(),
+      imapUser: '', imapPass: '', handlerFacturas: vi.fn(),
+    });
+    expect(p.registrarTarea).toHaveBeenCalledTimes(1);
+    expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({ nombre: 'datadis-consumo' }));
+  });
+
+  it('registra facturas-email aunque falten las credenciales de Datadis', () => {
+    const p = planificador();
+    registrarTareas(p, {
+      schedulerEnabled: true,
+      imapUser: 'u', imapPass: 'p', handlerFacturas: vi.fn(),
+    });
+    expect(p.registrarTarea).toHaveBeenCalledTimes(1);
+    expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({
+      nombre: 'facturas-email', expresion: '5 * * * *',
+    }));
+  });
+
+  it('deja facturas-email visible en estado() con su cron', () => {
+    const p = crearPlanificador({
+      pool: { connect: vi.fn() } as any,
+      cron: { schedule: vi.fn(), validate: vi.fn(() => true) } as any,
+    });
+    registrarTareas(p, {
+      schedulerEnabled: true,
+      imapUser: 'u',
+      imapPass: 'p',
+      handlerFacturas: vi.fn(),
+    });
+    expect(p.estado()).toEqual([
+      expect.objectContaining({ nombre: 'facturas-email', expresion: '5 * * * *' }),
+    ]);
   });
 });
