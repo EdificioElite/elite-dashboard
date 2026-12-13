@@ -365,6 +365,10 @@
       "targets": [
         { "refId": "A", "expr": "sum by (outcome) (increase(dashboard_docs_tokens_total{env=\"$env\"}[5m]))", "datasource": { "type": "prometheus", "uid": "eezd2pur0jy80e" }, "legendFormat": "{{outcome}}" }
       ]
-    }
+    },
+    {"id": 29, "type": "row", "title": "Tareas programadas", "gridPos": {"h": 1, "w": 24, "x": 0, "y": 104}, "collapsed": false, "panels": []},
+    {"id": 30, "type": "timeseries", "title": "Tareas: ejecuciones (24h)", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 105}, "datasource": {"type": "prometheus", "uid": "eezd2pur0jy80e"}, "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}, "targets": [{"refId": "A", "expr": "sum by (job, outcome) (increase(dashboard_tareas_ejecuciones_total{env=\"$env\"}[24h]))", "datasource": {"type": "prometheus", "uid": "eezd2pur0jy80e"}, "legendFormat": "{{job}} · {{outcome}}"}]},
+    {"id": 31, "type": "timeseries", "title": "Tareas: minutos desde la última ejecución", "gridPos": {"h": 8, "w": 6, "x": 12, "y": 105}, "datasource": {"type": "prometheus", "uid": "eezd2pur0jy80e"}, "fieldConfig": {"defaults": {"unit": "m"}, "overrides": []}, "targets": [{"refId": "A", "expr": "(time() - dashboard_tareas_ultima_ejecucion_timestamp_seconds{env=\"$env\"}) / 60", "datasource": {"type": "prometheus", "uid": "eezd2pur0jy80e"}, "legendFormat": "{{job}}"}]},
+    {"id": 32, "type": "timeseries", "title": "Tareas: duración última (s)", "gridPos": {"h": 8, "w": 6, "x": 18, "y": 105}, "datasource": {"type": "prometheus", "uid": "eezd2pur0jy80e"}, "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}, "targets": [{"refId": "A", "expr": "dashboard_tareas_duracion_segundos{env=\"$env\"}", "datasource": {"type": "prometheus", "uid": "eezd2pur0jy80e"}, "legendFormat": "{{job}}"}]}
   ]
 }
