@@ -18,6 +18,7 @@ export const EDIFICIO_NAV: NavItem[] = [
   { label: 'Inicio', path: '/inicio' },
   { label: 'Aerotermia', path: '/aerotermia' },
   { label: 'Electricidad', path: '/electricidad' },
+  { label: 'Internet', path: '/internet' },
   { label: 'Juntas', path: '/juntas' },
   { label: 'Contactos', path: '/contactos' },
 ];
