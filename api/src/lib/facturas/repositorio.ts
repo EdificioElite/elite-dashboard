@@ -135,6 +135,32 @@ export async function existeEmail(messageId: string): Promise<boolean> {
   return rows[0]?.existe === true;
 }
 
+/** Indica si ya hay una factura registrada para ese archivo de Drive. */
+export async function existeFacturaPorDriveFileId(
+  driveFileId: string,
+): Promise<boolean> {
+  const { rows } = await query(
+    `SELECT EXISTS (
+       SELECT 1 FROM facturas_suministro WHERE drive_file_id = $1
+     ) AS existe`,
+    [driveFileId],
+  );
+
+  return rows[0]?.existe === true;
+}
+
+/** Indica si ya hay una factura registrada con esa clave natural. */
+export async function existeFacturaPorClave(clave: string): Promise<boolean> {
+  const { rows } = await query(
+    `SELECT EXISTS (
+       SELECT 1 FROM facturas_suministro WHERE clave = $1
+     ) AS existe`,
+    [clave],
+  );
+
+  return rows[0]?.existe === true;
+}
+
 /** Devuelve el `drive_file_id` ya archivado para una factura, si lo hay. */
 export async function obtenerDriveFileId(clave: string): Promise<string | null> {
   const { rows } = await query(
