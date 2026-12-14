@@ -19,11 +19,33 @@ it('rechaza sin token', async () => {
 });
 
 it('lista con filtro por tipo', async () => {
-  mockQuery.mockResolvedValueOnce({ rows: [{ id: '1', tipo: 'internet', importe: 59.9, tiene_pdf: true }] });
+  mockQuery.mockResolvedValueOnce({
+    rows: [
+      {
+        id: '1',
+        tipo: 'internet',
+        periodo_inicio: '2026-12-01',
+        periodo_fin: '2026-12-31',
+        fecha_emision: '2026-12-01',
+        importe: 59.9,
+        tiene_pdf: true,
+      },
+    ],
+  });
   const res = await request(app()).get('/api/facturas-suministros?tipo=internet').set('Authorization', `Bearer ${token}`);
   expect(res.status).toBe(200);
-  expect(res.body[0]).toMatchObject({ tipo: 'internet', importe: 59.9 });
-  expect(mockQuery.mock.calls[0][0]).toContain('tipo = $1');
+  expect(res.body[0]).toMatchObject({
+    tipo: 'internet',
+    periodo_inicio: '2026-12-01',
+    periodo_fin: '2026-12-31',
+    fecha_emision: '2026-12-01',
+    importe: 59.9,
+  });
+  const sql = String(mockQuery.mock.calls[0][0]);
+  expect(sql).toContain('tipo = $1');
+  expect(sql).toContain('f.periodo_inicio::text');
+  expect(sql).toContain('f.periodo_fin::text');
+  expect(sql).toContain('f.fecha_emision::text');
 });
 
 it('devuelve 404 al descargar una factura sin PDF', async () => {
@@ -48,15 +70,15 @@ beforeEach(() => {
 
 it('el resumen no se interpreta como un id y agrupa por mes', async () => {
   mockQuery.mockResolvedValueOnce({
-    rows: [{ mes: '2026-11-01T00:00:00.000Z', linea_id: 1, importe: 59.9, consumo: 12 }],
+    rows: [{ mes: '2026-11', linea_id: 1, importe: 59.9, consumo: 12 }],
   });
   const res = await request(app())
     .get('/api/facturas-suministros/resumen?tipo=internet')
     .set('Authorization', `Bearer ${token}`);
   expect(res.status).toBe(200);
-  expect(res.body[0]).toMatchObject({ linea_id: 1, importe: 59.9 });
+  expect(res.body[0]).toMatchObject({ mes: '2026-11', linea_id: 1, importe: 59.9 });
   const sql = String(mockQuery.mock.calls[0][0]);
-  expect(sql).toContain("date_trunc('month'");
+  expect(sql).toContain("to_char(date_trunc('month', periodo_inicio), 'YYYY-MM') AS mes");
   expect(sql).toContain('WHERE tipo = $1');
 });
 
@@ -74,6 +96,34 @@ it('devuelve 404 en el detalle de una factura inexistente', async () => {
     .get('/api/facturas-suministros/7c9e6679-7425-40de-944b-e07fc1f90ae7')
     .set('Authorization', `Bearer ${token}`);
   expect(res.status).toBe(404);
+});
+
+it('el detalle devuelve las fechas como texto y los datos del parser', async () => {
+  mockQuery.mockResolvedValueOnce({
+    rows: [
+      {
+        id: '7c9e6679-7425-40de-944b-e07fc1f90ae7',
+        periodo_inicio: '2026-12-01',
+        periodo_fin: '2026-12-31',
+        fecha_emision: '2026-12-01',
+        datos: { seed: true },
+      },
+    ],
+  });
+  const res = await request(app())
+    .get('/api/facturas-suministros/7c9e6679-7425-40de-944b-e07fc1f90ae7')
+    .set('Authorization', `Bearer ${token}`);
+  expect(res.status).toBe(200);
+  expect(res.body).toMatchObject({
+    periodo_inicio: '2026-12-01',
+    periodo_fin: '2026-12-31',
+    fecha_emision: '2026-12-01',
+    datos: { seed: true },
+  });
+  const sql = String(mockQuery.mock.calls[0][0]);
+  expect(sql).toContain('f.periodo_inicio::text');
+  expect(sql).toContain('f.periodo_fin::text');
+  expect(sql).toContain('f.fecha_emision::text');
 });
 
 it('devuelve 404 con un id que no es uuid sin consultar la base', async () => {

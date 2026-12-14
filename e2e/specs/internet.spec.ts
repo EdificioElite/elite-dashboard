@@ -6,9 +6,9 @@ import { loginAsVecino } from '../fixtures/auth';
 // El spec comprueba que la tabla y el boton de descarga se pintan, pero nunca
 // pulsa el boton: la descarga real iria contra Google Drive.
 //
-// No se afirman los dias exactos del periodo: la API serializa las columnas
-// DATE de Postgres como fecha ISO en UTC y `fmtDia` se queda con los 10
-// primeros caracteres, asi que el dia depende de la zona horaria del proceso.
+// La API devuelve las columnas DATE como texto `YYYY-MM-DD`, asi que el
+// periodo se pinta con el dia exacto del seed independientemente de la zona
+// horaria del proceso.
 test.describe('Internet', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsVecino(page);
@@ -22,6 +22,8 @@ test.describe('Internet', () => {
     const tabla = page.locator('main table');
     await expect(tabla).toBeVisible();
     await expect(tabla.locator('tbody tr')).toHaveCount(2);
+    await expect(tabla.getByText('1 nov 2026 — 30 nov 2026')).toBeVisible();
+    await expect(tabla.getByText('1 dic 2026 — 31 dic 2026')).toBeVisible();
     await expect(tabla.getByText('59,90 €', { exact: true })).toBeVisible();
     await expect(tabla.getByText('62,70 €', { exact: true })).toBeVisible();
   });
@@ -29,6 +31,13 @@ test.describe('Internet', () => {
   test('la ultima factura y su importe aparecen en la cabecera', async ({ page }) => {
     const ultimaFactura = page.locator('article', { hasText: 'Última factura' });
     await expect(ultimaFactura).toContainText('62,70 €');
+    await expect(ultimaFactura).toContainText('1 dic 2026 — 31 dic 2026');
+  });
+
+  test('el grafico mensual muestra los meses del seed', async ({ page }) => {
+    const grafico = page.locator('[aria-label="Importe mensual"]');
+    await expect(grafico.getByText('nov 26', { exact: true })).toBeVisible();
+    await expect(grafico.getByText('dic 26', { exact: true })).toBeVisible();
   });
 
   test('cada factura muestra el control de descarga', async ({ page }) => {

@@ -12,6 +12,11 @@ const router = Router();
 
 // Columnas del listado y del detalle. El nombre y el color de la línea vienen
 // del JOIN con `lineas_suministro` para que el dashboard pinte la tarjeta.
+//
+// Las columnas DATE se devuelven como texto (`YYYY-MM-DD`): si se serializan
+// como `Date`, `res.json` las convierte a ISO en UTC y el día se desplaza en
+// zonas horarias distintas de UTC (mismo criterio que `juntas.ts` y
+// `electricidad.ts`). El cliente ya espera el día tal cual.
 const CAMPOS_FACTURA = `
   f.id,
   f.tipo,
@@ -21,9 +26,9 @@ const CAMPOS_FACTURA = `
   l.color AS linea_color,
   f.numero_factura,
   f.referencia,
-  f.periodo_inicio,
-  f.periodo_fin,
-  f.fecha_emision,
+  f.periodo_inicio::text,
+  f.periodo_fin::text,
+  f.fecha_emision::text,
   f.importe,
   f.moneda,
   f.consumo,
@@ -136,7 +141,7 @@ router.get(
       }
 
       const result = await query(
-        `SELECT date_trunc('month', periodo_inicio) AS mes,
+        `SELECT to_char(date_trunc('month', periodo_inicio), 'YYYY-MM') AS mes,
                 linea_id,
                 SUM(importe) AS importe,
                 SUM(consumo) AS consumo
