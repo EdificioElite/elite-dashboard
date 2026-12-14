@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.35.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.34.0...v1.35.0) (2026-12-14)
+
+
+### Features
+
+* marca las facturas especiales y las excluye del consumo ([#294](https://github.com/EdificioElite/elite-dashboard/issues/294)) ([33d24d5](https://github.com/EdificioElite/elite-dashboard/commit/33d24d557d3266fd4cc1ce404964bf5dd2ed646e))
+
+
+### Bug Fixes
+
+* **api:** resuelve línea por contrato y usa la emisión como periodo de cargos puntuales ([#292](https://github.com/EdificioElite/elite-dashboard/issues/292)) ([87baee1](https://github.com/EdificioElite/elite-dashboard/commit/87baee166460149f3d81e75320f364de8430c859))
+
 ## [1.34.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.33.1...v1.34.0) (2026-12-14)
 
 
