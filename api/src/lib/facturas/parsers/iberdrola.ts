@@ -17,6 +17,15 @@ const RE_PERIODO =
 // espacio); se admite también el antiguo "Consumo: 3.120 kWh".
 const RE_CONSUMO_ENERGIA = /energ[ií]a\s+consumida\s*:?\s*([\d.]+(?:,\d+)?)\s*kwh/i;
 const RE_CONSUMO = /consumo\s*:\s*([\d.]+(?:,\d+)?)\s*kwh/i;
+// Plantilla nueva (2026): no trae "Energía consumida", sino una gráfica
+// "Evolución de consumo" con el total de la factura y dos importes al lado
+// (`12.525 kWh 103,56 € 74,34 €`). En el texto extraído esa línea puede quedar
+// antes de la propia cabecera, así que se busca por su forma, no por posición.
+const RE_CONSUMO_GRAFICA =
+  /\b([\d.]+(?:,\d+)?)\s*kwh\s+[\d.]+,\d{2}\s*€\s+[\d.]+,\d{2}\s*€/i;
+// Desglose de energía por periodos tarifarios: "P1 3.898 kWh x 0,216573 €/kWh".
+// Se usa como último recurso, sumando los periodos presentes.
+const RE_CONSUMO_PERIODO = /\bp[1-6]\s+([\d.]+(?:,\d+)?)\s*kwh\s*x/gi;
 // "TOTAL IMPORTE FACTURA1.744,77 €" es el total con IVA (sin dos puntos ni
 // espacio en la factura real).
 const RE_IMPORTE_TOTAL = /total\s+importe\s+factura\s*:?\s*([\d.]+,\d{2})\s*€/i;
@@ -59,6 +68,24 @@ function fechaEmisionISO(dia: string, mes: string, anio: string): string | null 
 }
 
 /**
+ * Suma los kWh de los periodos tarifarios (`P1`…`P6`) del bloque de energía.
+ * Devuelve `null` si no encuentra ninguno. Redondea a 3 decimales, el mismo
+ * límite de `facturas_suministro.consumo`.
+ */
+function consumoPorPeriodos(texto: string): number | null {
+  let total = 0;
+  let encontrado = false;
+  for (const coincidencia of texto.matchAll(RE_CONSUMO_PERIODO)) {
+    const valor = numeroES(coincidencia[1]);
+    if (Number.isFinite(valor)) {
+      total += valor;
+      encontrado = true;
+    }
+  }
+  return encontrado ? Math.round(total * 1000) / 1000 : null;
+}
+
+/**
  * Parser determinista de las facturas de electricidad de Iberdrola: busca el
  * número de factura, el contrato, el periodo, el consumo, el importe total
  * (con IVA), la fecha de emisión y los desgloses legibles en el texto ya
@@ -74,12 +101,23 @@ export function parseTextoIberdrola(texto: string, _ctx: ContextoFactura): Datos
   const numeroFactura = texto.match(RE_NUM_FACTURA);
   const contrato = texto.match(RE_CONTRATO_NUM) ?? texto.match(RE_CONTRATO);
   const periodo = texto.match(RE_PERIODO);
-  const consumo = texto.match(RE_CONSUMO_ENERGIA) ?? texto.match(RE_CONSUMO);
+  const consumoExplicito = texto.match(RE_CONSUMO_ENERGIA) ?? texto.match(RE_CONSUMO);
+  const consumoGrafica = texto.match(RE_CONSUMO_GRAFICA);
   const importeConIva = texto.match(RE_IMPORTE_TOTAL);
   const importeLegacy = texto.match(RE_IMPORTE_LEGACY);
   const importeSinIva = texto.match(RE_IMPORTE_SIN_IVA);
   const importe = importeConIva ?? importeLegacy ?? importeSinIva;
   const fechaEmision = texto.match(RE_FECHA_EMISION);
+
+  // Orden: etiqueta explícita (formatos antiguos), total de la gráfica
+  // (plantilla 2026) y, si falta, suma de P1…P6.
+  const consumoNumerico = consumoExplicito
+    ? numeroES(consumoExplicito[1])
+    : consumoGrafica
+      ? numeroES(consumoGrafica[1])
+      : consumoPorPeriodos(texto);
+  const consumo =
+    consumoNumerico !== null && Number.isFinite(consumoNumerico) ? consumoNumerico : null;
 
   const datos: Record<string, unknown> = {};
   if (importeSinIva) datos.importeSinIva = numeroES(importeSinIva[1]);
@@ -109,8 +147,8 @@ export function parseTextoIberdrola(texto: string, _ctx: ContextoFactura): Datos
       ? fechaEmisionISO(fechaEmision[1], fechaEmision[2], fechaEmision[3])
       : null,
     importe: importe ? numeroES(importe[1]) : null,
-    consumo: consumo ? numeroES(consumo[1]) : null,
-    unidadConsumo: consumo ? 'kWh' : null,
+    consumo,
+    unidadConsumo: consumo !== null ? 'kWh' : null,
     datos,
     confianza: periodo && importe && numeroFactura ? 'alta' : 'baja',
   };

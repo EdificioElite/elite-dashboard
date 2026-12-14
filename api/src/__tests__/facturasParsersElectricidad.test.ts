@@ -65,6 +65,39 @@ describe('parser Iberdrola electricidad', () => {
     });
   });
 
+  it('lee el total de la sección "Evolución de consumo" de la plantilla 2026', () => {
+    const plantilla2026 = `
+      Nº FACTURA: FE-2026-06-123
+      PERIODO DE FACTURACIÓN: 01/06/2026 - 30/06/2026
+      INFORMACIÓN SOBRE CONSUMO
+      EVOLUCIÓN DE CONSUMO (kWh)
+      12.525 kWh 103,56 € 74,34 €
+      Consumo total de esta factura.
+      TOTAL IMPORTE FACTURA1.744,77 €
+    `;
+    expect(parseTextoIberdrola(plantilla2026, ctx)).toMatchObject({
+      consumo: 12525,
+      unidadConsumo: 'kWh',
+      confianza: 'alta',
+    });
+  });
+
+  it('suma los kWh de P1…P6 cuando no hay total explícito', () => {
+    const porPeriodos = `
+      Nº FACTURA: FE-2026-05-123
+      PERIODO DE FACTURACIÓN: 01/05/2026 - 31/05/2026
+      P1 489,75 kWh x 0,10222 €/kWh 50,06 €
+      P5 349,75 kWh x 0,095284 €/kWh 33,33 €
+      P6 1.230,27 kWh x 0,106738 €/kWh 131,30 €
+      TOTAL IMPORTE FACTURA214,88 €
+    `;
+    expect(parseTextoIberdrola(porPeriodos, ctx)).toMatchObject({
+      consumo: 2069.77,
+      unidadConsumo: 'kWh',
+      confianza: 'alta',
+    });
+  });
+
   it('lee el consumo con decimales sin dejarlo a null', () => {
     const conDecimales = `
       Nº FACTURA: FE-2026-10-123
