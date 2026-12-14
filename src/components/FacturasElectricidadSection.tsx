@@ -74,6 +74,7 @@ export default function FacturasElectricidadSection({
 }: Props) {
   const [errorDescarga, setErrorDescarga] = useState('');
   const [descargandoId, setDescargandoId] = useState<string | null>(null);
+  const [lineaSeleccionada, setLineaSeleccionada] = useState<number | null>(null);
 
   const lista = Array.isArray(facturas) ? facturas : [];
   const filas = Array.isArray(resumen) ? resumen : [];
@@ -83,6 +84,42 @@ export default function FacturasElectricidadSection({
   const facturasTabla = lista.map((factura) =>
     factura.linea_nombre ? factura : { ...factura, linea_nombre: factura.linea ?? null }
   );
+
+  // Líneas disponibles para el filtro, en el orden estable de `lineas_suministro`.
+  const lineas = (() => {
+    const porId = new Map<number, { id: number; nombre: string; color: string | null }>();
+    for (const factura of facturasTabla) {
+      if (typeof factura.linea_id !== 'number' || porId.has(factura.linea_id)) continue;
+      porId.set(factura.linea_id, {
+        id: factura.linea_id,
+        nombre: factura.linea_nombre ?? `Línea ${factura.linea_id}`,
+        color: factura.linea_color ?? null,
+      });
+    }
+    return [...porId.values()].sort((a, b) => a.id - b.id);
+  })();
+
+  // Si los datos cambian y la línea ya no existe, se vuelve a «Todas».
+  const lineaActiva =
+    lineaSeleccionada !== null && lineas.some((linea) => linea.id === lineaSeleccionada)
+      ? lineaSeleccionada
+      : null;
+  const facturasFiltradas =
+    lineaActiva === null
+      ? facturasTabla
+      : facturasTabla.filter((factura) => factura.linea_id === lineaActiva);
+  const resumenFiltrado =
+    lineaActiva === null
+      ? filas
+      : filas.filter((fila) => fila.linea_id === lineaActiva);
+
+  const chipClass = (activa: boolean) =>
+    [
+      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium cursor-pointer transition-colors',
+      activa
+        ? 'border-accent bg-accent text-cream'
+        : 'border-cocoa/15 text-cocoa/60 hover:text-cocoa',
+    ].join(' ');
 
   const handleDescargar = async (id: string) => {
     setErrorDescarga('');
@@ -135,7 +172,7 @@ export default function FacturasElectricidadSection({
   }
 
   // La API devuelve las facturas de la más reciente a la más antigua.
-  const ultima = facturasTabla[0] ?? null;
+  const ultima = facturasFiltradas[0] ?? null;
   const ultimaImporte = ultima ? aNumero(ultima.importe) : null;
 
   // «Últimos 12 meses» se calcula sobre los meses distintos del resumen (que
@@ -145,7 +182,7 @@ export default function FacturasElectricidadSection({
   // Las tarjetas y las gráficas comparten la misma ventana: los últimos 12
   // meses agregados por mes. La gráfica vuelve a agrupar por mes (operación
   // idempotente sobre una fila por mes), así que recibe ya el recorte.
-  const meses = agruparResumenPorMes(filas).slice(-12);
+  const meses = agruparResumenPorMes(resumenFiltrado).slice(-12);
   const total12 = meses.length > 0 ? meses.reduce((suma, mes) => suma + mes.importe, 0) : null;
   const consumo12 = meses.reduce((suma, mes) => suma + mes.consumo, 0);
   const costeKwh = total12 !== null && consumo12 > 0 ? total12 / consumo12 : null;
@@ -158,6 +195,39 @@ export default function FacturasElectricidadSection({
           style={{ background: 'rgba(163,64,42,.08)', color: '#a3402a' }}
         >
           {errorDescarga}
+        </div>
+      )}
+
+      {lineas.length > 1 && (
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label="Filtrar facturas por línea"
+        >
+          <button
+            type="button"
+            aria-pressed={lineaActiva === null}
+            onClick={() => setLineaSeleccionada(null)}
+            className={chipClass(lineaActiva === null)}
+          >
+            Todas
+          </button>
+          {lineas.map((linea) => (
+            <button
+              key={linea.id}
+              type="button"
+              aria-pressed={lineaActiva === linea.id}
+              onClick={() => setLineaSeleccionada(linea.id)}
+              className={chipClass(lineaActiva === linea.id)}
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ background: linea.color ?? 'currentColor' }}
+                aria-hidden="true"
+              />
+              {linea.nombre}
+            </button>
+          ))}
         </div>
       )}
 
@@ -200,7 +270,7 @@ export default function FacturasElectricidadSection({
       </div>
 
       <FacturasSuministroTable
-        facturas={facturasTabla}
+        facturas={facturasFiltradas}
         onDescargar={handleDescargar}
         descargandoId={descargandoId}
         mostrarLinea
