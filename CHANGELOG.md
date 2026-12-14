@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.32.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.31.0...v1.32.0) (2026-12-14)
+
+
+### Features
+
+* facturas de suministros por email (R-13/R-14) ([#283](https://github.com/EdificioElite/elite-dashboard/issues/283)) ([98fac73](https://github.com/EdificioElite/elite-dashboard/commit/98fac734af64bdb31147dc3b78ccff1239967758))
+* **web:** política de privacidad pública en /policy ([#277](https://github.com/EdificioElite/elite-dashboard/issues/277)) ([393dac7](https://github.com/EdificioElite/elite-dashboard/commit/393dac77bd1fdabdc6ecc544a99ffb4699e3c024))
+
+
+### Bug Fixes
+
+* **web:** política sin scopes de Gmail; correo por IMAP ([#280](https://github.com/EdificioElite/elite-dashboard/issues/280)) ([a70edcd](https://github.com/EdificioElite/elite-dashboard/commit/a70edcd913c29df4f178ff10634f731998868f30))
+* **web:** precisión de la política de privacidad ([#279](https://github.com/EdificioElite/elite-dashboard/issues/279)) ([79bfbf2](https://github.com/EdificioElite/elite-dashboard/commit/79bfbf23e0caac26b0093bca3725a922d83de177))
+
 ## [1.31.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.30.0...v1.31.0) (2026-12-13)
 
 
