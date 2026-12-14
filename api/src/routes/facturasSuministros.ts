@@ -43,6 +43,8 @@ const CAMPOS_FACTURA = `
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIPOS = ['electricidad', 'internet', 'agua'] as const;
+const ESTADOS = ['procesada', 'revisar', 'error'] as const;
 
 /** Primer valor textual de un query param (Express puede dar arrays). */
 function textoQuery(valor: unknown): string | undefined {
@@ -57,6 +59,14 @@ function nombreDescarga(nombre: unknown): string {
     .replace(/[\r\n"]/g, '')
     .trim();
   return limpio || 'factura-suministro.pdf';
+}
+
+/** `true` si `valor` es uno de los valores admitidos por la columna. */
+function esValorDe<T extends string>(
+  valor: string,
+  admitidos: readonly T[],
+): valor is T {
+  return (admitidos as readonly string[]).includes(valor);
 }
 
 router.get(
@@ -78,6 +88,15 @@ router.get(
           res.status(400).json({ error: `El parámetro ${nombre} debe ser YYYY-MM-DD` });
           return;
         }
+      }
+
+      if (tipo && !esValorDe(tipo, TIPOS)) {
+        res.status(400).json({ error: `El parámetro tipo debe ser: ${TIPOS.join(', ')}` });
+        return;
+      }
+      if (estado && !esValorDe(estado, ESTADOS)) {
+        res.status(400).json({ error: `El parámetro estado debe ser: ${ESTADOS.join(', ')}` });
+        return;
       }
 
       const condiciones: string[] = [];
@@ -137,6 +156,10 @@ router.get(
       const tipo = textoQuery(req.query.tipo) ?? '';
       if (!tipo) {
         res.status(400).json({ error: 'El parámetro tipo es obligatorio' });
+        return;
+      }
+      if (!esValorDe(tipo, TIPOS)) {
+        res.status(400).json({ error: `El parámetro tipo debe ser: ${TIPOS.join(', ')}` });
         return;
       }
 
@@ -232,6 +255,17 @@ router.get(
 
       // Solo cuenta como descarga si el PDF se ha podido abrir.
       facturasSuministrosDescargasTotal.inc({ client: clientFromRequest(req) });
+
+      // Un fallo a mitad de transferencia (Drive cierra la conexión, timeout…)
+      // sin listener de `error` tumbaría el proceso. Se destruye la respuesta
+      // (el 200 ya está enviado) para cortar la descarga en el cliente.
+      stream.on('error', (err: Error) => {
+        logger.error(
+          { err, facturaId: id },
+          'Error al transmitir el PDF de una factura de suministros'
+        );
+        res.destroy();
+      });
 
       stream.pipe(res);
     } catch (err) {

@@ -149,6 +149,49 @@ it('aplica todos los filtros opcionales', async () => {
   expect(params).toEqual(['electricidad', 2, '2026-01-01', '2026-12-31', 'procesada']);
 });
 
+it('rechaza un tipo o un estado desconocidos sin consultar la base', async () => {
+  const tipo = await request(app())
+    .get('/api/facturas-suministros?tipo=gas')
+    .set('Authorization', `Bearer ${token}`);
+  expect(tipo.status).toBe(400);
+
+  const estado = await request(app())
+    .get('/api/facturas-suministros?estado=perdida')
+    .set('Authorization', `Bearer ${token}`);
+  expect(estado.status).toBe(400);
+
+  const resumen = await request(app())
+    .get('/api/facturas-suministros/resumen?tipo=gas')
+    .set('Authorization', `Bearer ${token}`);
+  expect(resumen.status).toBe(400);
+
+  expect(mockQuery).not.toHaveBeenCalled();
+});
+
+it('no tumba el proceso si el stream de Drive falla a mitad de la descarga', async () => {
+  mockQuery.mockResolvedValueOnce({
+    rows: [{ drive_file_id: 'drive-1', nombre_archivo: 'factura.pdf' }],
+  });
+  const roto = new Readable({
+    read() {
+      this.destroy(new Error('drive cortado'));
+    },
+  });
+  mockGetPDFStream.mockResolvedValueOnce(roto);
+
+  // Sin el listener de `error`, el evento sin tratar tumbaría el proceso.
+  const peticion = request(app())
+    .get('/api/facturas-suministros/7c9e6679-7425-40de-944b-e07fc1f90ae7/descargar')
+    .set('Authorization', `Bearer ${token}`)
+    .then(
+      (res) => res.status,
+      () => 0,
+    );
+
+  await expect(peticion).resolves.toBeGreaterThanOrEqual(0);
+  expect(roto.listenerCount('error')).toBeGreaterThan(0);
+});
+
 it('descarga el PDF con su nombre y cuenta la descarga', async () => {
   mockQuery.mockResolvedValueOnce({
     rows: [{ drive_file_id: 'drive-1', nombre_archivo: 'factura internet.pdf' }],
