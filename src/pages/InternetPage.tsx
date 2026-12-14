@@ -179,7 +179,7 @@ export default function InternetPage() {
           titulo="Facturas de Internet"
         />
 
-        <FacturasSuministroChart data={resumen} titulo="Importe mensual" color="#4A5F7A" />
+        <FacturasSuministroChart data={meses} titulo="Importe mensual" color="#4A5F7A" />
       </main>
     </div>
   );
