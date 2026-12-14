@@ -63,6 +63,17 @@ describe('parser Excom', () => {
     });
   });
 
+  it('acepta el periodo con guiones de la plantilla antigua', () => {
+    const texto =
+      'Factura Ventas HELIO NETWORKS cuota 01-08-2025 - 31-08-2025 1 Total Factura 16,53€ 3,47 20,00 €';
+    expect(parseTextoExcom(texto, ctx, { ocr: true })).toMatchObject({
+      periodoInicio: '2025-08-01',
+      periodoFin: '2025-08-31',
+      importe: 20,
+      confianza: 'media',
+    });
+  });
+
   it('no inventa consumo en internet', () => {
     const texto =
       'Periodo de facturación: 01/12/2026 - 31/12/2026 Importe total: 59,90 € Consumo: 123 kWh';
