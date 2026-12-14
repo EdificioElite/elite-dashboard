@@ -117,6 +117,23 @@ export async function ensureFolderPath(ruta: string[]): Promise<string> {
   return parentId;
 }
 
+/**
+ * Indica si ya hay un archivo con ese nombre en la carpeta. Sirve para aplicar
+ * la regla de colisión de nombres de la spec §11.2 antes de subir.
+ */
+export async function existeArchivoEnCarpeta(
+  nombre: string,
+  carpetaId: string
+): Promise<boolean> {
+  const drive = getDrive();
+  const existing = await drive.files.list({
+    q: `name='${escapeDriveQueryValue(nombre)}' and '${carpetaId}' in parents and trashed=false`,
+    fields: 'files(id)',
+    pageSize: 1,
+  });
+  return (existing.data.files?.length ?? 0) > 0;
+}
+
 async function uploadPDFToFolder(
   buffer: Buffer,
   fileName: string,

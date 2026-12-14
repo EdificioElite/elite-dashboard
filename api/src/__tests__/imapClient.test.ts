@@ -34,6 +34,7 @@ describe('imapClient', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockClient.usable = true;
+    mockClient.getMailboxLock.mockResolvedValue({ release: vi.fn() });
   });
 
   it('abre el buzón en solo lectura y busca por fecha con UIDs', async () => {
@@ -57,11 +58,33 @@ describe('imapClient', () => {
   });
 
   it('descarga y parsea un mensaje por UID', async () => {
+    const release = vi.fn();
+    mockClient.getMailboxLock.mockResolvedValueOnce({ release });
     mockClient.fetchOne.mockResolvedValue({ source: Buffer.from('MIME...') });
     const cliente = await crearClienteImap();
     const mensaje = await cliente.descargar(10);
     expect(mensaje).toHaveProperty('attachments');
+    expect(mockClient.getMailboxLock).toHaveBeenCalledWith('[Gmail]/All Mail', { readOnly: true });
     expect(mockClient.fetchOne).toHaveBeenCalledWith(10, { source: true }, { uid: true });
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('busca y descarga en la carpeta de la regla', async () => {
+    const release = vi.fn();
+    mockClient.getMailboxLock.mockResolvedValue({ release });
+    mockClient.search.mockResolvedValue([4]);
+    mockClient.fetch.mockReturnValue((async function* () {
+      yield { uid: 4, envelope: { messageId: '<x@y>', from: [{ address: 'f@excom.es' }], subject: 'Factura', date: new Date('2026-12-04') } };
+    })());
+    mockClient.fetchOne.mockResolvedValue({ source: Buffer.from('MIME...') });
+
+    const cliente = await crearClienteImap();
+    const mensajes = await cliente.buscar(new Date('2026-11-01'), 'Facturas');
+    await cliente.descargar(4, 'Facturas');
+
+    expect(mockClient.getMailboxLock).toHaveBeenCalledWith('Facturas', { readOnly: true });
+    expect(mensajes[0].carpeta).toBe('Facturas');
+    expect(release).toHaveBeenCalledTimes(2);
   });
 
   it('usa imap:<uidValidity>:<uid> cuando el mensaje no trae Message-ID', async () => {

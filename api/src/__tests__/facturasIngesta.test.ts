@@ -36,7 +36,13 @@ vi.mock('../lib/facturas/parsers', () => ({
 }));
 
 import { getParser } from '../lib/facturas/parsers';
-import { construirClave, construirNombreArchivo, ingestarFacturas } from '../lib/facturas/ingesta';
+import {
+  construirClave,
+  construirNombreArchivo,
+  ingestarFacturas,
+  nombreEnColision,
+} from '../lib/facturas/ingesta';
+import { config } from '../config';
 import { register } from 'prom-client';
 import {
   facturasEmailsTotal,
@@ -62,6 +68,7 @@ const deps = (over: any = {}) => ({
   })),
   extraerPDFs: vi.fn(async () => [{ nombre: 'factura.pdf', contenido: Buffer.from('%PDF') }]),
   subirPDF: vi.fn(async () => 'pdf-1'),
+  existeArchivo: vi.fn(async () => false),
   upsertFactura: vi.fn(async () => {}),
   obtenerDriveFileId: vi.fn(async () => null),
   marcarEmail: vi.fn(async () => {}),
@@ -148,21 +155,142 @@ describe('ingestarFacturas', () => {
 
     expect(res.errores).toBe(1);
     expect(res.facturas).toBe(1);
-    expect(d.marcarEmail).toHaveBeenCalledTimes(2);
-    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ messageId: '<a@b>', estado: 'error' }));
+    // El correo cuyo `existeEmail` falló no se marca: no consume intentos y se
+    // reintenta en la siguiente pasada sin perder la factura.
+    expect(d.marcarEmail).toHaveBeenCalledTimes(1);
+    expect(d.marcarEmail).not.toHaveBeenCalledWith(expect.objectContaining({ messageId: '<a@b>' }));
     expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ messageId: '<c@d>', estado: 'procesado' }));
     expect(cerrar).toHaveBeenCalledTimes(1);
   });
 
   it('reutiliza el PDF ya archivado y no lo vuelve a subir a Drive', async () => {
+    parserFake.datos.numeroFactura = 'FE-1';
     const d = deps({ obtenerDriveFileId: vi.fn(async () => 'pdf-existente') });
     const res = await ingestarFacturas(d);
     expect(res.facturas).toBe(1);
-    expect(d.obtenerDriveFileId).toHaveBeenCalledWith('internet:2026-12');
+    expect(d.obtenerDriveFileId).toHaveBeenCalledWith('internet:FE-1');
     expect(d.subirPDF).not.toHaveBeenCalled();
+    // Al reutilizar no se comprueba el nombre: el archivo ya está archivado.
+    expect(d.existeArchivo).not.toHaveBeenCalled();
     expect(d.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({
-      clave: 'internet:2026-12', driveFileId: 'pdf-existente',
+      clave: 'internet:FE-1', driveFileId: 'pdf-existente',
     }));
+  });
+
+  it('no reutiliza el PDF si la clave no identifica la factura (solo tipo y mes)', async () => {
+    const d = deps({ obtenerDriveFileId: vi.fn(async () => 'pdf-de-otra-factura') });
+    const res = await ingestarFacturas(d);
+
+    expect(res.facturas).toBe(1);
+    expect(d.obtenerDriveFileId).not.toHaveBeenCalled();
+    expect(d.subirPDF).toHaveBeenCalledTimes(1);
+    expect(d.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({
+      clave: 'internet:2026-12', driveFileId: 'pdf-1',
+    }));
+  });
+
+  it('registra dos facturas ilegibles de correos distintos sin pisarse ni perder PDFs', async () => {
+    parserFake.datos.periodoInicio = null;
+    parserFake.datos.periodoFin = null;
+    parserFake.datos.confianza = 'baja';
+
+    const filas = new Map<string, any>();
+    let subida = 0;
+    const d = deps({
+      crearImap: vi.fn(async () => ({
+        buscar: vi.fn(async () => [
+          { uid: 1, messageId: '<ilegible-1@excom.es>', remitente: 'facturas@excom.es', asunto: 'Factura', fecha: new Date('2026-12-02'), uidValidity: 1n, carpeta: 'INBOX' },
+          { uid: 2, messageId: '<ilegible-2@excom.es>', remitente: 'facturas@excom.es', asunto: 'Factura', fecha: new Date('2026-12-03'), uidValidity: 1n, carpeta: 'INBOX' },
+        ]),
+        descargar: vi.fn(async () => ({ text: null, html: null, attachments: [] })),
+        cerrar: vi.fn(async () => {}),
+      })),
+      subirPDF: vi.fn(async () => `pdf-${++subida}`),
+      upsertFactura: vi.fn(async (fila: any) => { filas.set(fila.clave, fila); }),
+    });
+
+    const res = await ingestarFacturas(d);
+
+    expect(res.facturas).toBe(2);
+    expect(d.subirPDF).toHaveBeenCalledTimes(2);
+    expect(d.obtenerDriveFileId).not.toHaveBeenCalled();
+    expect(filas.size).toBe(2);
+
+    const claves = [...filas.keys()];
+    expect(claves).toHaveLength(2);
+    expect(new Set(claves).size).toBe(2);
+    expect(claves).toEqual([
+      'internet:email:ilegible-1@excom.es:factura.pdf',
+      'internet:email:ilegible-2@excom.es:factura.pdf',
+    ]);
+
+    const driveIds = [...filas.values()].map((fila) => fila.driveFileId);
+    expect(new Set(driveIds).size).toBe(2);
+  });
+
+  it('añade el número de factura al nombre del PDF si ya existe en la carpeta', async () => {
+    parserFake.datos.numeroFactura = 'FE-2';
+    const d = deps({ existeArchivo: vi.fn(async () => true) });
+
+    await ingestarFacturas(d);
+
+    expect(d.existeArchivo).toHaveBeenCalledWith('Internet', '2026-12.pdf');
+    expect(d.subirPDF).toHaveBeenCalledWith(expect.any(Buffer), '2026-12_FE-2.pdf', 'Internet');
+  });
+
+  it('desambigua nombre y clave de dos facturas del mismo mes en un correo', async () => {
+    const subidos = new Set<string>();
+    const claves: string[] = [];
+    const d = deps({
+      extraerPDFs: vi.fn(async () => [
+        { nombre: 'a.pdf', contenido: Buffer.from('%PDF') },
+        { nombre: 'b.pdf', contenido: Buffer.from('%PDF') },
+      ]),
+      existeArchivo: vi.fn(async (_carpeta: string, nombre: string) => subidos.has(nombre)),
+      subirPDF: vi.fn(async (_contenido: Buffer, nombre: string) => {
+        subidos.add(nombre);
+        return `id-${subidos.size}`;
+      }),
+      upsertFactura: vi.fn(async (fila: any) => { claves.push(fila.clave); }),
+    });
+
+    const res = await ingestarFacturas(d);
+
+    expect(res.facturas).toBe(2);
+    expect(subidos.size).toBe(2);
+    expect(claves).toHaveLength(2);
+    expect(claves[0]).not.toBe(claves[1]);
+
+    const nombres = d.subirPDF.mock.calls.map((llamada: any[]) => llamada[1]);
+    expect(nombres[0]).toBe('2026-12.pdf');
+    expect(nombres[1]).toMatch(/^2026-12_[0-9a-f]{8}\.pdf$/);
+  });
+
+  it('abre la carpeta de cada regla y aplica solo sus reglas', async () => {
+    const mensajeA = { uid: 1, messageId: '<a@b>', remitente: 'facturas@excom.es', asunto: 'Factura', fecha: new Date('2026-12-02'), uidValidity: 1n, carpeta: 'Facturas' };
+    const mensajeB = { uid: 2, messageId: '<c@d>', remitente: 'facturas@excom.es', asunto: 'Factura', fecha: new Date('2026-12-03'), uidValidity: 1n, carpeta: config.imapFolder };
+    const buscar = vi.fn(async (_desde: Date, carpeta: string) =>
+      carpeta === 'Facturas' ? [mensajeA] : [mensajeB]);
+
+    const d = deps({
+      cargarReglas: vi.fn(async () => [
+        { ...regla, id: 1, nombre: 'Internet Excom', carpetaImap: 'Facturas' },
+        { ...regla, id: 2, nombre: 'Internet Inbox', carpetaImap: null, prioridad: 30 },
+      ]),
+      crearImap: vi.fn(async () => ({
+        buscar,
+        descargar: vi.fn(async () => ({ text: null, html: null, attachments: [] })),
+        cerrar: vi.fn(async () => {}),
+      })),
+    });
+
+    const res = await ingestarFacturas(d);
+
+    expect(res.correos).toBe(2);
+    expect(buscar).toHaveBeenCalledWith(expect.any(Date), 'Facturas');
+    expect(buscar).toHaveBeenCalledWith(expect.any(Date), config.imapFolder);
+    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ messageId: '<a@b>', reglaId: 1 }));
+    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ messageId: '<c@d>', reglaId: 2 }));
   });
 
   it('marca error si la regla apunta a un parser desconocido', async () => {
@@ -203,6 +331,33 @@ describe('ingestarFacturas', () => {
       periodoInicio: '2026-10-01', periodoFin: '2026-11-30',
     } as any)).toBe('2026-10-01_2026-11-30.pdf');
   });
+
+  it('hace única la clave cuando no hay número ni periodo', () => {
+    const sinPeriodo = {
+      tipo: 'internet' as const, numeroFactura: null, referencia: null,
+      periodoInicio: null, periodoFin: null,
+    };
+
+    expect(construirClave({ ...sinPeriodo, messageId: '<a/b@c>', nombrePdf: 'factura 1.pdf' }))
+      .toBe('internet:email:a-b@c:factura-1.pdf');
+    expect(construirClave({ ...sinPeriodo, messageId: '<a/b@c>', nombrePdf: 'factura 1.pdf' }))
+      .toBe('internet:email:a-b@c:factura-1.pdf');
+    // Mismo correo, otro PDF: clave distinta.
+    expect(construirClave({ ...sinPeriodo, messageId: '<a/b@c>', nombrePdf: 'factura 2.pdf' }))
+      .toBe('internet:email:a-b@c:factura-2.pdf');
+    // Otro correo con el mismo nombre: clave distinta.
+    expect(construirClave({ ...sinPeriodo, messageId: '<d@e>', nombrePdf: 'factura 1.pdf' }))
+      .toBe('internet:email:d@e:factura-1.pdf');
+    // Sin messageId no se genera una clave vacía ni degenerada.
+    expect(construirClave(sinPeriodo)).toBe('internet:email:sin-id:factura');
+  });
+
+  it('sufija el nombre para resolver colisiones (spec §11.2)', () => {
+    expect(nombreEnColision('2026-12.pdf', 'FE-2')).toBe('2026-12_FE-2.pdf');
+    expect(nombreEnColision('2026-10-01_2026-11-30.pdf', 'a/b c'))
+      .toBe('2026-10-01_2026-11-30_a-b-c.pdf');
+    expect(nombreEnColision('2026-12.pdf', '')).toBe('2026-12_duplicado.pdf');
+  });
 });
 
 describe('ingestarFacturas: estados y limpieza', () => {
@@ -227,10 +382,10 @@ describe('ingestarFacturas: estados y limpieza', () => {
     }));
   });
 
-  it('ignora el correo sin regla y cierra IMAP al terminar', async () => {
+  it('ignora el correo sin regla que case y cierra IMAP al terminar', async () => {
     const cerrar = vi.fn(async () => {});
     const d = deps({
-      cargarReglas: vi.fn(async () => []),
+      cargarReglas: vi.fn(async () => [{ ...regla, remitente: 'iberdrola' }]),
       crearImap: vi.fn(async () => ({
         buscar: vi.fn(async () => [{ uid: 1, messageId: '<a@b>', remitente: 'otro@x.es', asunto: 'Nada', fecha: new Date('2026-12-02'), uidValidity: 1n, carpeta: 'INBOX' }]),
         descargar: vi.fn(),
@@ -239,7 +394,7 @@ describe('ingestarFacturas: estados y limpieza', () => {
     });
     const res = await ingestarFacturas(d);
     expect(res.facturas).toBe(0);
-    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ estado: 'ignorado' }));
+    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ estado: 'ignorado', motivo: 'sin regla' }));
     expect(cerrar).toHaveBeenCalledTimes(1);
   });
 
@@ -277,6 +432,7 @@ describe('ingestarFacturas: métricas', () => {
   });
 
   it('cuenta el PDF reutilizado y el correo ignorado sin regla', async () => {
+    parserFake.datos.numeroFactura = 'FE-1';
     await ingestarFacturas(deps({ obtenerDriveFileId: vi.fn(async () => 'pdf-existente') }));
 
     const pdfs = (await facturasPdfsTotal.get()).values;
@@ -284,7 +440,7 @@ describe('ingestarFacturas: métricas', () => {
 
     register.resetMetrics();
     await ingestarFacturas(deps({
-      cargarReglas: vi.fn(async () => []),
+      cargarReglas: vi.fn(async () => [{ ...regla, remitente: 'iberdrola' }]),
       crearImap: vi.fn(async () => ({
         buscar: vi.fn(async () => [{ uid: 1, messageId: '<a@b>', remitente: 'otro@x.es', asunto: 'Nada', fecha: new Date('2026-12-02'), uidValidity: 1n, carpeta: 'INBOX' }]),
         descargar: vi.fn(),

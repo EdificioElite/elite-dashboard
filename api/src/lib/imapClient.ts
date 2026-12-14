@@ -15,8 +15,9 @@ export interface MensajeImap {
 }
 
 export interface ImapClient {
-  buscar(desde: Date): Promise<MensajeImap[]>;
-  descargar(uid: number): Promise<MensajeCrudo>;
+  /** Busca los mensajes desde `desde` en `carpeta` (por defecto, `IMAP_FOLDER`). */
+  buscar(desde: Date, carpeta?: string): Promise<MensajeImap[]>;
+  descargar(uid: number, carpeta?: string): Promise<MensajeCrudo>;
   cerrar(): Promise<void>;
 }
 
@@ -62,8 +63,8 @@ export async function crearClienteImap(): Promise<ImapClient> {
   await cliente.connect();
 
   return {
-    async buscar(desde: Date): Promise<MensajeImap[]> {
-      const lock = await cliente.getMailboxLock(config.imapFolder, {
+    async buscar(desde: Date, carpeta = config.imapFolder): Promise<MensajeImap[]> {
+      const lock = await cliente.getMailboxLock(carpeta, {
         readOnly: true,
       });
 
@@ -84,7 +85,7 @@ export async function crearClienteImap(): Promise<ImapClient> {
           mensajes.push({
             uid: mensaje.uid,
             uidValidity,
-            carpeta: config.imapFolder,
+            carpeta,
             messageId:
               envelope?.messageId || `imap:${uidValidity}:${mensaje.uid}`,
             remitente: envelope?.from?.[0]?.address || '',
@@ -98,8 +99,16 @@ export async function crearClienteImap(): Promise<ImapClient> {
       }
     },
 
-    async descargar(uid: number): Promise<MensajeCrudo> {
-      const mensaje = await cliente.fetchOne(uid, { source: true }, { uid: true });
+    async descargar(uid: number, carpeta = config.imapFolder): Promise<MensajeCrudo> {
+      // Cada regla puede apuntar a una carpeta distinta, así que se selecciona
+      // la carpeta del mensaje antes de pedirlo por UID.
+      const lock = await cliente.getMailboxLock(carpeta, { readOnly: true });
+      let mensaje;
+      try {
+        mensaje = await cliente.fetchOne(uid, { source: true }, { uid: true });
+      } finally {
+        lock.release();
+      }
       if (!mensaje || !mensaje.source) {
         throw new Error(`No se pudo descargar el mensaje IMAP ${uid}`);
       }
