@@ -514,6 +514,19 @@ async function procesarMensaje(
 ): Promise<void> {
   let regla: ReglaCorreo | null = null;
 
+  // Primero la regla, que es pura y no toca la base de datos. Un correo
+  // personal que no casa con ninguna regla se descarta sin guardar su
+  // remitente, asunto ni fecha: con una ventana de 1300 días serían miles de
+  // filas con metadatos que no hacen falta para la ingesta.
+  regla = elegirRegla(reglas, mensaje);
+  if (!regla) {
+    logger.debug(
+      { messageId: mensaje.messageId, resultado: 'sin regla' },
+      'Correo sin regla de facturas',
+    );
+    return;
+  }
+
   try {
     let yaProcesado: boolean;
     try {
@@ -537,24 +550,6 @@ async function procesarMensaje(
         { messageId: mensaje.messageId, resultado: 'saltado' },
         'Correo de facturas ya procesado',
       );
-      return;
-    }
-
-    regla = elegirRegla(reglas, mensaje);
-    if (!regla) {
-      await deps.marcarEmail({
-        messageId: mensaje.messageId,
-        fechaCorreo: mensaje.fecha,
-        remitente: mensaje.remitente,
-        asunto: mensaje.asunto,
-        estado: 'ignorado',
-        motivo: 'sin regla',
-      });
-      logger.info(
-        { messageId: mensaje.messageId, resultado: 'ignorado' },
-        'Correo sin regla de facturas',
-      );
-      facturasEmailsTotal.inc({ resultado: 'ignorado' });
       return;
     }
 

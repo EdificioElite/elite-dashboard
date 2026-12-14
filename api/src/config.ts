@@ -82,7 +82,7 @@ export const config = {
   // `auto` descubre la carpeta `\All` con LIST (el nombre depende del idioma
   // del buzón: `[Gmail]/All Mail`, `[Gmail]/Todos`, `[Google Mail]/All Mail`...)
   imapFolder: process.env.IMAP_FOLDER || 'auto',
-  facturasLookbackDays: Number(process.env.FACTURAS_LOOKBACK_DAYS || 90),
+  facturasLookbackDays: Number(process.env.FACTURAS_LOOKBACK_DAYS || 1300),
   facturasMaxPdfMb: Number(process.env.FACTURAS_MAX_PDF_MB || 15),
   facturasParserFallback: process.env.FACTURAS_PARSER_FALLBACK || 'none',
   facturasEmailEnabled: process.env.FACTURAS_EMAIL_ENABLED !== 'false',

@@ -382,7 +382,7 @@ describe('ingestarFacturas: estados y limpieza', () => {
     }));
   });
 
-  it('ignora el correo sin regla que case y cierra IMAP al terminar', async () => {
+  it('descarta el correo sin regla sin guardar metadatos y cierra IMAP', async () => {
     const cerrar = vi.fn(async () => {});
     const d = deps({
       cargarReglas: vi.fn(async () => [{ ...regla, remitente: 'iberdrola' }]),
@@ -394,7 +394,7 @@ describe('ingestarFacturas: estados y limpieza', () => {
     });
     const res = await ingestarFacturas(d);
     expect(res.facturas).toBe(0);
-    expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ estado: 'ignorado', motivo: 'sin regla' }));
+    expect(d.marcarEmail).not.toHaveBeenCalled();
     expect(cerrar).toHaveBeenCalledTimes(1);
   });
 
@@ -431,7 +431,7 @@ describe('ingestarFacturas: métricas', () => {
     expect(pdfs.find((v) => v.labels.resultado === 'subido')?.value).toBe(1);
   });
 
-  it('cuenta el PDF reutilizado y el correo ignorado sin regla', async () => {
+  it('cuenta el PDF reutilizado y no cuenta el correo sin regla', async () => {
     parserFake.datos.numeroFactura = 'FE-1';
     await ingestarFacturas(deps({ obtenerDriveFileId: vi.fn(async () => 'pdf-existente') }));
 
@@ -448,7 +448,7 @@ describe('ingestarFacturas: métricas', () => {
       })),
     }));
     const emails = (await facturasEmailsTotal.get()).values;
-    expect(emails.find((v) => v.labels.resultado === 'ignorado')?.value).toBe(1);
+    expect(emails.find((v) => v.labels.resultado === 'ignorado')).toBeUndefined();
   });
 
   it('cuenta el error de parser y el correo con error', async () => {

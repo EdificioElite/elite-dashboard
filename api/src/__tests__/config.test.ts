@@ -142,7 +142,7 @@ describe('config IMAP', () => {
     expect(config.imapPort).toBe(993);
     expect(config.imapSecure).toBe(true);
     expect(config.imapFolder).toBe('auto');
-    expect(config.facturasLookbackDays).toBe(90);
+    expect(config.facturasLookbackDays).toBe(1300);
     expect(config.facturasMaxPdfMb).toBe(15);
     expect(config.facturasParserFallback).toBe('none');
   });
