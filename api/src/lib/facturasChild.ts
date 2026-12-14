@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import path from 'node:path';
+import { aplicarContadoresFacturas } from './metrics';
 
 export interface HijoDeps {
   spawnFn?: typeof spawn;
   scriptPath?: string;
   timeoutMs?: number;
+  /** Aplica los contadores que el hijo envía por IPC (inyectable en tests). */
+  aplicarMetricas?: (snapshot: unknown) => void;
 }
 
 /** 15 minutos: la ingesta de correo recorre IMAP y descarga PDFs. */
@@ -27,12 +30,14 @@ export function rutaScriptFacturas(): string {
  * Aísla la API del parser de PDF: un fallo nativo (segfault, SIGILL) o un
  * cuelgue del parser solo mata al hijo, nunca al proceso de Express. El hijo
  * hereda stdout/stderr, así que sus logs de pino aparecen en el contenedor; el
- * padre únicamente registra el resultado.
+ * padre únicamente registra el resultado. Los contadores de facturas viajan
+ * por un canal IPC aparte para que `/metrics` los exponga desde el padre.
  */
 export function ejecutarFacturasEnHijo(deps: HijoDeps = {}): Promise<void> {
   const spawnFn = deps.spawnFn ?? spawn;
   const scriptPath = deps.scriptPath ?? rutaScriptFacturas();
   const timeoutMs = deps.timeoutMs ?? TIMEOUT_POR_DEFECTO_MS;
+  const aplicarMetricas = deps.aplicarMetricas ?? aplicarContadoresFacturas;
 
   return new Promise<void>((resolve, reject) => {
     let terminado = false;
@@ -49,12 +54,20 @@ export function ejecutarFacturasEnHijo(deps: HijoDeps = {}): Promise<void> {
     try {
       hijo = spawnFn(process.execPath, [scriptPath], {
         env: process.env,
-        stdio: ['ignore', 'inherit', 'inherit'],
+        stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
       });
     } catch (err) {
       reject(err);
       return;
     }
+
+    hijo.on('message', (mensaje) => {
+      try {
+        aplicarMetricas(mensaje);
+      } catch {
+        // Un mensaje inválido no debe alterar el resultado de la tarea.
+      }
+    });
 
     hijo.on('error', (err) => finalizar(() => reject(err)));
 
