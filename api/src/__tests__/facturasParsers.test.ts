@@ -1,10 +1,11 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { getParser } from '../lib/facturas/parsers';
 import { PARSER_NAMES } from '../lib/facturas/parsers/nombres';
-import { parseTextoExcom } from '../lib/facturas/parsers/excom';
-import { extraerTextoPDF } from '../lib/facturas/parsers/texto';
+import { excomInternet, parseTextoExcom } from '../lib/facturas/parsers/excom';
+import { extraerTextoPDF, extraerTextoPDFConOrigen } from '../lib/facturas/parsers/texto';
 import type { ContextoFactura } from '../lib/facturas/tipos';
 
 const ctx = {
@@ -103,25 +104,118 @@ describe('extraerTextoPDF', () => {
   });
 });
 
-// La factura real de internet llega como PDF solo-imagen: `pdf-parse` no lee
-// la tabla y el cuerpo del correo no trae importe. Este fixture reproduce esa
-// limitación con datos falsos (la tabla está dibujada como imagen) para dejar
-// documentado el caso `revisar` sin depender de OCR.
-describe('PDF de internet solo imagen', () => {
-  it('no extrae la tabla y deja la factura en revisión', async () => {
-    const pdf = readFileSync(
-      join(process.cwd(), 'src', '__tests__', 'fixtures', 'factura-internet-imagen.pdf')
-    );
-    const texto = await extraerTextoPDF(pdf);
+// La factura real de internet es un PDF solo-imagen: `pdf-parse` solo extrae
+// cabecera/texto legal. El texto de este fixture reproduce el OCR real con
+// valores falsos (sin datos personales): el periodo va en la línea del
+// concepto (`cuota DD/MM/YYYY - DD/MM/YYYY`) y la fila `Total Factura` tiene
+// varias columnas; el último importe de la ventana es el total.
+describe('parser Excom sobre texto OCR', () => {
+  const textoOcr = readFileSync(
+    join(process.cwd(), 'src', '__tests__', 'fixtures', 'factura-internet-ocr.txt'),
+    'utf8',
+  ).replace(/\s+/g, ' ').trim();
 
-    expect(texto.length).toBeLessThan(20);
-    expect(texto).not.toContain('Periodo de facturación');
-    expect(texto).not.toContain('Importe total');
-    expect(parseTextoExcom(texto, ctx)).toMatchObject({
-      periodoInicio: null,
-      periodoFin: null,
+  it('extrae periodo y total de la fila Total Factura con confianza media', () => {
+    expect(parseTextoExcom(textoOcr, ctx, { ocr: true })).toMatchObject({
+      numeroFactura: null,
+      referencia: null,
+      periodoInicio: '2026-11-01',
+      periodoFin: '2026-11-30',
+      importe: 20.6,
+      consumo: null,
+      unidadConsumo: null,
+      datos: { ocr: true },
+      confianza: 'media',
+    });
+  });
+
+  it('usa el último importe de la ventana de Total Factura', () => {
+    const ventana =
+      'Total Factura 10,00 € 12,34 € 56,78 €' + ' relleno'.repeat(60) + ' 99,99 €';
+    expect(parseTextoExcom(ventana, ctx, { ocr: true })).toMatchObject({
+      importe: 56.78,
+    });
+  });
+
+  it('deja confianza baja si el OCR no encuentra el total', () => {
+    const texto = 'CON -00000 INTERNET cuota 01/11/2026 - 30/11/2026 1 17,02€';
+    expect(parseTextoExcom(texto, ctx, { ocr: true })).toMatchObject({
+      periodoInicio: '2026-11-01',
+      periodoFin: '2026-11-30',
       importe: null,
       confianza: 'baja',
     });
+  });
+
+  it('mantiene confianza alta con el texto de pdf-parse', () => {
+    const texto =
+      'Periodo de facturación: 01/12/2026 - 31/12/2026 Importe total: 59,90 €';
+    const datos = parseTextoExcom(texto, ctx);
+    expect(datos).toMatchObject({ importe: 59.9, confianza: 'alta' });
+    expect(datos.datos).toEqual({});
+  });
+});
+
+// OCR local real (pdftoppm + tesseract con español) sobre el fixture de imagen
+// anonimizado. Se omite si el entorno no tiene las utilidades instaladas.
+const hayOcrLocal = (() => {
+  try {
+    const pdftoppm = spawnSync('pdftoppm', ['-v'], { stdio: 'ignore' });
+    if (pdftoppm.status !== 0) return false;
+    const langs = spawnSync('tesseract', ['--list-langs'], { encoding: 'utf8' });
+    if (langs.status !== 0) return false;
+    return /\bspa\b/.test(langs.stdout ?? '');
+  } catch {
+    return false;
+  }
+})();
+
+describe('PDF de internet solo imagen con OCR local', () => {
+  const rutaPdf = join(
+    process.cwd(),
+    'src',
+    '__tests__',
+    'fixtures',
+    'factura-internet-imagen.pdf',
+  );
+
+  it('pdf-parse solo lee la cabecera (sin OCR)', async () => {
+    // Se comprueba el texto de `pdf-parse` sin pasar por el OCR: el PDF no
+    // tiene capa de texto y no debe contener la tabla.
+    const { default: pdf } = await import('pdf-parse/lib/pdf-parse.js');
+    const datos = await pdf(new Uint8Array(readFileSync(rutaPdf)));
+    const texto = String(datos.text).replace(/\s+/g, ' ').trim();
+    expect(texto.length).toBeLessThan(20);
+    expect(texto).not.toContain('Importe total');
+  });
+
+  it.skipIf(!hayOcrLocal)(
+    'extrae el texto por OCR con origen ocr y el parser da confianza media',
+    async () => {
+      const pdf = readFileSync(rutaPdf);
+      const extraido = await extraerTextoPDFConOrigen(pdf);
+      expect(extraido.origen).toBe('ocr');
+      expect(extraido.texto).toContain('01/12/2026 - 31/12/2026');
+      expect(extraido.texto).toContain('59,90 €');
+
+      const datos = await excomInternet.parse(pdf, ctx);
+      expect(datos).toMatchObject({
+        periodoInicio: '2026-12-01',
+        periodoFin: '2026-12-31',
+        importe: 59.9,
+        datos: { ocr: true },
+        confianza: 'media',
+      });
+    },
+  );
+
+  it('extraerTextoPDF conserva la firma histórica y devuelve el texto', async () => {
+    const pdf = readFileSync(rutaPdf);
+    const texto = await extraerTextoPDF(pdf);
+    if (hayOcrLocal) {
+      expect(texto).toContain('Importe total: 59,90 €');
+    } else {
+      expect(texto.length).toBeLessThan(20);
+    }
   });
 });

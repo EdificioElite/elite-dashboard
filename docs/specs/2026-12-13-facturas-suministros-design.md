@@ -504,18 +504,27 @@ entrega.
 ### 12.3 Gemini (respaldo, opcional)
 
 - Desactivado por defecto (`FACTURAS_PARSER_FALLBACK=none`).
-- Si se activa (`gemini`), solo se envía el PDF cuando el determinista falla,
-  con `GEMINI_API_KEY` propia del dashboard.
+- Si se activa (`gemini`) y hay `GEMINI_API_KEY` propia del dashboard, solo se
+  envía el PDF como **último recurso**, después del parser determinista y del
+  OCR local, cuando el resultado tiene confianza `baja` o le falta importe o
+  periodo. Si Gemini devuelve datos se usan con confianza `media` (la factura
+  queda en `revisar`).
+- Modelo por defecto `gemini-flash-lite-latest`, timeout de 60 s; cualquier
+  error devuelve `null` y se conserva el resultado del parser.
 - No se usa la credencial de n8n.
 - La ingesta de facturas se ejecuta en un **proceso hijo**, fuera de la API: el
   parser de PDF nunca se carga en el proceso de Express.
 - La política de privacidad ya contempla el parseo local; si se activa Gemini,
   se actualiza con la base jurídica y el proveedor.
 
-### 12.4 PDFs sin texto
+### 12.4 PDFs sin texto (OCR local)
 
-Si `pdf-parse` devuelve menos de ~40 caracteres, el PDF es un escaneo. Se
-guarda, se marca `revisar` y se avisa. No se hace OCR en la primera versión.
+Si `pdf-parse` devuelve poco texto (< 2500 caracteres) o no contiene etiquetas
+de factura (`importe`, `total`, `periodo`, `factura`), se intenta OCR local de
+la primera página con `pdftoppm` (200 dpi) y `tesseract -l spa`. La imagen de la
+API incluye `poppler-utils`, `tesseract-ocr` y `tesseract-ocr-data-spa`. Si el
+OCR falla o no hay texto, se conserva el de `pdf-parse`. Las facturas leídas por
+OCR quedan con confianza `media` (en `revisar`) aunque tengan periodo e importe.
 
 ## 13. Pipeline y planificador
 

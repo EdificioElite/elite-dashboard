@@ -16,6 +16,7 @@ import {
 } from '../metrics';
 import { extraerPDFDeEnlace, extraerPDFsAdjuntos } from './extraccion';
 import type { FuncionFetch } from './extraccion';
+import { extraerFacturaGemini } from './gemini';
 import { getParser } from './parsers';
 import { elegirRegla, resolverLinea } from './reglas';
 import {
@@ -95,6 +96,11 @@ export interface IngestaDeps {
   lookbackDays?: number;
   maxPdfMb?: number;
   fetchFn?: FuncionFetch;
+  /**
+   * Último recurso tras el parser determinista/OCR: solo se llama si el
+   * resultado tiene confianza `baja` o le falta importe o periodo.
+   */
+  geminiFallback?: (pdf: Buffer, ctx: ContextoFactura) => Promise<DatosFactura | null>;
 }
 
 /** Contadores de una pasada de ingesta. */
@@ -285,6 +291,13 @@ function depsPorDefecto(over: Partial<IngestaDeps>): IngestaDeps {
   const lookbackDays = over.lookbackDays ?? config.facturasLookbackDays;
   const maxPdfMb = over.maxPdfMb ?? config.facturasMaxPdfMb;
   const fetchFn = over.fetchFn ?? fetchPorDefecto;
+  // Gemini solo se construye cuando está explícitamente activado y hay clave;
+  // el parser determinista y el OCR local siempre van primero.
+  const geminiFallback =
+    config.facturasParserFallback === 'gemini' && config.geminiApiKey.trim()
+      ? (pdf: Buffer, ctx: ContextoFactura) =>
+          extraerFacturaGemini(pdf, { apiKey: config.geminiApiKey, fetchFn: fetchFn as typeof fetch })
+      : undefined;
 
   return {
     cargarReglas,
@@ -303,6 +316,7 @@ function depsPorDefecto(over: Partial<IngestaDeps>): IngestaDeps {
     lookbackDays,
     maxPdfMb,
     fetchFn,
+    geminiFallback,
     ...over,
   };
 }
@@ -398,6 +412,35 @@ async function procesarPDF(
   } catch (error) {
     facturasParserErroresTotal.inc({ tipo: regla.tipo, parser: regla.parser });
     throw error;
+  }
+
+  // Respaldo Gemini (opt-in) como último recurso: solo después del parser
+  // determinista/OCR y solo si el resultado no está completo. Si el respaldo
+  // devuelve datos se usa con confianza `media`, que deja la factura en
+  // `revisar`.
+  const necesitaRespaldo =
+    datos.confianza === 'baja' ||
+    datos.importe === null ||
+    !datos.periodoInicio ||
+    !datos.periodoFin;
+  if (necesitaRespaldo && deps.geminiFallback) {
+    try {
+      const respaldo = await deps.geminiFallback(pdf.contenido, contexto);
+      if (respaldo) {
+        datos = { ...respaldo, confianza: 'media' };
+      }
+    } catch (error) {
+      logger.warn(
+        {
+          tipo: regla.tipo,
+          parser: regla.parser,
+          proveedor: 'gemini',
+          resultado: 'error',
+          motivo: mensajeDeError(error),
+        },
+        'Falló el respaldo de Gemini; se conserva el resultado del parser',
+      );
+    }
   }
 
   const linea = resolverLinea(lineas, regla.tipo, datos.referencia);

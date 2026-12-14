@@ -4,11 +4,12 @@ import { extraerTextoPDF } from './texto';
 
 // "Nº FACTURA:", "N.º FACTURA:", "Nº DE FACTURA:" y el antiguo
 // "Número de factura:". El texto de `pdf-parse` llega en una sola línea, así
-// que ninguna expresión puede depender de saltos de línea.
+// que ninguna expresión puede depender de saltos de línea. El OCR de un PDF
+// corto puede leer el ordinal como `N*` (por eso se admite `*`).
 const RE_NUM_FACTURA =
-  /(?:n\s*[.º°]{0,2}\s*(?:de\s+)?|n[úu]mero\s+(?:de\s+)?)factura\s*:\s*([a-z0-9-]+)/i;
+  /(?:n\s*[.º°*]{0,2}\s*(?:de\s+)?|n[úu]mero\s+(?:de\s+)?)factura\s*:\s*([a-z0-9-]+)/i;
 // "Nº DE CONTRATO:" con el fallback a cualquier "contrato:".
-const RE_CONTRATO_NUM = /n\s*[.º°]{0,2}\s*(?:de\s+)?contrato\s*:\s*(\d+)/i;
+const RE_CONTRATO_NUM = /n\s*[.º°*]{0,2}\s*(?:de\s+)?contrato\s*:\s*(\d+)/i;
 const RE_CONTRATO = /contrato\s*:\s*(\d+)/i;
 const RE_PERIODO =
   /periodo(?:\s+de\s+facturaci[oó]n)?\s*:\s*(\d{2}\/\d{2}\/\d{4})\s*[-–]\s*(\d{2}\/\d{2}\/\d{4})/i;

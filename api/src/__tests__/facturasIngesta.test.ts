@@ -75,6 +75,9 @@ const deps = (over: any = {}) => ({
   actualizarSincronizacion: vi.fn(async () => {}),
   existeEmail: vi.fn(async () => false),
   ahora: () => new Date('2026-12-13T10:00:00Z'),
+  // Desactivado por defecto en los tests para no depender de la config ni de
+  // la red; los tests del respaldo inyectan su propio fake.
+  geminiFallback: undefined,
   ...over,
 });
 
@@ -369,6 +372,105 @@ describe('ingestarFacturas: estados y limpieza', () => {
     expect(res.facturas).toBe(1);
     expect(d.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({
       estado: 'revisar', motivoEstado: 'campos incompletos',
+    }));
+  });
+
+  it('usa el respaldo Gemini si el parser da confianza baja y deja la factura en revisar', async () => {
+    parserFake.datos.confianza = 'baja';
+    parserFake.datos.importe = null;
+    parserFake.datos.datos = { ocr: true };
+    const geminiFallback = vi.fn(async () => ({
+      numeroFactura: null,
+      referencia: null,
+      periodoInicio: '2026-11-01',
+      periodoFin: '2026-11-30',
+      fechaEmision: null,
+      importe: 20.6,
+      consumo: null,
+      unidadConsumo: null,
+      datos: { gemini: true },
+      confianza: 'media' as const,
+    }));
+    const d = deps({ geminiFallback });
+
+    const res = await ingestarFacturas(d);
+
+    expect(res.facturas).toBe(1);
+    expect(geminiFallback).toHaveBeenCalledTimes(1);
+    expect(geminiFallback).toHaveBeenCalledWith(expect.any(Buffer), expect.objectContaining({ regla }));
+    expect(d.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({
+      periodoInicio: '2026-11-01',
+      periodoFin: '2026-11-30',
+      importe: 20.6,
+      datos: { gemini: true },
+      estado: 'revisar',
+      motivoEstado: 'campos incompletos',
+    }));
+  });
+
+  it('no llama al respaldo Gemini si el parser ya da confianza alta', async () => {
+    const geminiFallback = vi.fn(async () => null);
+    const d = deps({ geminiFallback });
+
+    await ingestarFacturas(d);
+
+    expect(geminiFallback).not.toHaveBeenCalled();
+    expect(d.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({ estado: 'procesada' }));
+  });
+
+  it('llama al respaldo si falta el importe aunque la confianza no sea baja', async () => {
+    parserFake.datos.confianza = 'alta';
+    parserFake.datos.importe = null;
+    const geminiFallback = vi.fn(async () => ({
+      numeroFactura: null,
+      referencia: null,
+      periodoInicio: '2026-12-01',
+      periodoFin: '2026-12-31',
+      fechaEmision: null,
+      importe: 59.9,
+      consumo: null,
+      unidadConsumo: null,
+      datos: { gemini: true },
+      confianza: 'alta' as const,
+    }));
+    const d = deps({ geminiFallback });
+
+    await ingestarFacturas(d);
+
+    expect(geminiFallback).toHaveBeenCalledTimes(1);
+    // El respaldo siempre deja confianza media -> revisar.
+    expect(d.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({
+      importe: 59.9,
+      estado: 'revisar',
+    }));
+  });
+
+  it('conserva el resultado del parser si el respaldo devuelve null o lanza', async () => {
+    parserFake.datos.confianza = 'baja';
+    parserFake.datos.importe = null;
+
+    const dNull = deps({ geminiFallback: vi.fn(async () => null) });
+    const resNull = await ingestarFacturas(dNull);
+    expect(resNull.errores).toBe(0);
+    expect(dNull.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({
+      datos: {},
+      estado: 'revisar',
+    }));
+
+    const dError = deps({
+      geminiFallback: vi.fn(async () => {
+        throw new Error('Gemini caído');
+      }),
+    });
+    const resError = await ingestarFacturas(dError);
+    expect(resError.errores).toBe(0);
+    expect(resError.facturas).toBe(1);
+    expect(dError.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({
+      importe: null,
+      estado: 'revisar',
+    }));
+    expect(dError.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({
+      estado: 'procesado',
     }));
   });
 

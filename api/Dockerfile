@@ -10,7 +10,7 @@ FROM node:24-alpine
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
 WORKDIR /app
-RUN apk add --no-cache curl
+RUN apk add --no-cache curl poppler-utils tesseract-ocr tesseract-ocr-data-spa
 COPY --from=builder /app/package*.json ./
 RUN npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
