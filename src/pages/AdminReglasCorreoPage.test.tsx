@@ -9,6 +9,15 @@ vi.mock('../api/client', () => ({
 }));
 import { apiFetch } from '../api/client';
 
+const { auth } = vi.hoisted(() => ({
+  auth: { rol: undefined as 'admin' | 'directiva' | undefined },
+}));
+
+vi.mock('../store/auth', () => ({
+  useAuthStore: (selector: (estado: unknown) => unknown) =>
+    selector({ user: auth.rol ? { role: auth.rol } : null }),
+}));
+
 const REGLA = {
   id: 1,
   nombre: 'Internet Excom',
@@ -23,6 +32,7 @@ const REGLA = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  auth.rol = undefined;
 });
 
 /** Última llamada registrada al cliente de la API. */
@@ -37,6 +47,8 @@ it('lista reglas y permite desactivar una', async () => {
   expect(await screen.findByText('Internet Excom')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: /desactivar/i }));
   expect(apiFetch).toHaveBeenCalledWith('/admin/reglas-correo/1', expect.objectContaining({ method: 'PUT' }));
+  const llamada = ultimaLlamada();
+  expect(JSON.parse(String(llamada[1]?.body))).toEqual({ activa: false });
 });
 
 it('al editar solo envía los campos modificados', async () => {
@@ -121,4 +133,65 @@ it('valida en cliente el modo enlace y las expresiones regulares', async () => {
   expect(await screen.findByText(/selector de enlace es obligatorio/i)).toBeInTheDocument();
 
   expect(apiFetch).not.toHaveBeenCalledWith('/admin/reglas-correo', expect.objectContaining({ method: 'POST' }));
+});
+
+it('cierra el formulario con Escape', async () => {
+  (apiFetch as any).mockResolvedValueOnce([{ ...REGLA, proveedor: 'excom' }]);
+  render(<MemoryRouter><AdminReglasCorreoPage /></MemoryRouter>);
+  await screen.findByText('Internet Excom');
+
+  await userEvent.click(screen.getByRole('button', { name: /editar/i }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  await userEvent.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('muestra el error de carga de reglas sin el estado vacío', async () => {
+  (apiFetch as any)
+    .mockRejectedValueOnce(new Error('sin conexión'))
+    .mockResolvedValueOnce([]);
+  render(<MemoryRouter><AdminReglasCorreoPage /></MemoryRouter>);
+
+  expect(await screen.findByText(/no se pudieron cargar las reglas/i)).toBeInTheDocument();
+  expect(screen.queryByText(/no hay reglas definidas/i)).not.toBeInTheDocument();
+});
+
+it('muestra el error de carga de líneas en lugar del estado vacío', async () => {
+  (apiFetch as any)
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error('sin conexión'));
+  render(<MemoryRouter><AdminReglasCorreoPage /></MemoryRouter>);
+
+  expect(
+    await screen.findByText(/no se pudieron cargar las líneas de suministro/i)
+  ).toBeInTheDocument();
+  expect(screen.queryByText('No hay líneas de suministro definidas.')).not.toBeInTheDocument();
+});
+
+it('deja la página en solo lectura para directiva', async () => {
+  auth.rol = 'directiva';
+  (apiFetch as any)
+    .mockResolvedValueOnce([{ ...REGLA, proveedor: 'excom' }])
+    .mockResolvedValueOnce([
+      {
+        id: 5,
+        tipo: 'internet',
+        referencia: '',
+        nombre: 'Internet',
+        carpeta_drive: 'Internet',
+        color: '#4A5F7A',
+      },
+    ]);
+  render(<MemoryRouter><AdminReglasCorreoPage /></MemoryRouter>);
+  await screen.findByText('Internet Excom');
+
+  expect(screen.getByText(/solo lectura/i)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /nueva regla/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /desactivar/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+  expect(apiFetch).not.toHaveBeenCalledWith(
+    expect.stringContaining('/admin/reglas-correo/'),
+    expect.objectContaining({ method: 'PUT' })
+  );
 });

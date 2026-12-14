@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import Icon from '../components/Icon';
+import { useAuthStore } from '../store/auth';
 
 type Tipo = 'electricidad' | 'internet' | 'agua';
 type Modo = 'adjunto' | 'enlace';
@@ -316,10 +317,16 @@ function Cabecera() {
 }
 
 export default function AdminReglasCorreoPage() {
+  const rol = useAuthStore((s) => s.user?.role);
+  // `directiva` puede consultar las reglas, pero la API reserva las escrituras
+  // a `admin`: sin rol (tests, primer render) se mantienen los controles.
+  const soloLectura = rol === 'directiva';
+
   const [reglas, setReglas] = useState<Regla[]>([]);
   const [lineas, setLineas] = useState<Linea[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [errorCarga, setErrorCarga] = useState(false);
+  const [errorReglas, setErrorReglas] = useState(false);
+  const [errorLineas, setErrorLineas] = useState(false);
   const [aviso, setAviso] = useState('');
 
   const [formulario, setFormulario] = useState<FormularioRegla | null>(null);
@@ -338,13 +345,35 @@ export default function AdminReglasCorreoPage() {
     ]);
     setReglas(listaReglas ?? []);
     setLineas(listaLineas ?? []);
-    setErrorCarga(listaReglas === null);
+    setErrorReglas(listaReglas === null);
+    setErrorLineas(listaLineas === null);
     setCargando(false);
   }, []);
 
   useEffect(() => {
     cargar();
   }, [cargar]);
+
+  // Escape cierra los formularios, como en el resto de modales del proyecto.
+  const formularioAbierto = formulario !== null;
+  useEffect(() => {
+    if (!formularioAbierto) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFormulario(null);
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [formularioAbierto]);
+
+  const lineaAbierta = lineaEditada !== null;
+  useEffect(() => {
+    if (!lineaAbierta) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLineaEditada(null);
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [lineaAbierta]);
 
   const alternarActiva = async (regla: Regla) => {
     const activa = !regla.activa;
@@ -502,24 +531,19 @@ export default function AdminReglasCorreoPage() {
       <main className="max-w-[1180px] mx-auto px-6 flex flex-col gap-[22px] pb-10">
         <div className="flex items-start justify-between flex-wrap gap-4">
           <Cabecera />
-          <button type="button" onClick={abrirNueva} className="btn btn-primary mt-2">
-            <Icon name="plus" size={14} />
-            Nueva regla
-          </button>
+          {!soloLectura && (
+            <button type="button" onClick={abrirNueva} className="btn btn-primary mt-2">
+              <Icon name="plus" size={14} />
+              Nueva regla
+            </button>
+          )}
         </div>
 
-        {errorCarga && (
-          <div
-            role="alert"
-            className="px-4 py-3 rounded-xl text-sm flex items-center gap-2"
-            style={{ background: 'rgba(163,64,42,.08)', color: '#a3402a' }}
-          >
-            <Icon name="alertTriangle" size={14} />
-            No se pudieron cargar las reglas.
-            <button type="button" onClick={cargar} className="btn btn-ghost ml-auto">
-              Reintentar
-            </button>
-          </div>
+        {soloLectura && (
+          <p className="text-xs text-cocoa/50">
+            Solo lectura: crear, editar o activar reglas está reservado a los
+            administradores.
+          </p>
         )}
 
         {aviso && (
@@ -542,14 +566,30 @@ export default function AdminReglasCorreoPage() {
               <Icon name="mail" size={14} className="text-cream" />
             </div>
             <span className="eyebrow">Reglas</span>
-            <span className="text-xs text-cocoa/40">
-              {reglas.length} {reglas.length === 1 ? 'regla' : 'reglas'}
-            </span>
+            {!errorReglas && (
+              <span className="text-xs text-cocoa/40">
+                {reglas.length} {reglas.length === 1 ? 'regla' : 'reglas'}
+              </span>
+            )}
           </div>
 
-          {reglas.length === 0 ? (
+          {errorReglas ? (
+            <div
+              role="alert"
+              className="flex items-center gap-2 py-3 text-sm"
+              style={{ color: '#a3402a' }}
+            >
+              <Icon name="alertTriangle" size={14} />
+              No se pudieron cargar las reglas.
+              <button type="button" onClick={cargar} className="btn btn-ghost ml-auto">
+                Reintentar
+              </button>
+            </div>
+          ) : reglas.length === 0 ? (
             <p className="text-sm text-cocoa/40 py-6">
-              No hay reglas definidas. Crea la primera con «Nueva regla».
+              {soloLectura
+                ? 'No hay reglas definidas.'
+                : 'No hay reglas definidas. Crea la primera con «Nueva regla».'}
             </p>
           ) : (
             <div className="overflow-x-auto -mx-2">
@@ -590,26 +630,30 @@ export default function AdminReglasCorreoPage() {
                       <td className="text-xs text-cocoa/60 font-mono">{regla.parser}</td>
                       <td className="text-xs text-cocoa/50">{fechaHora(regla.ultima_sincronizacion)}</td>
                       <td>
-                        <div className="flex items-center justify-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => abrirEdicion(regla)}
-                            className="btn btn-ghost p-2 text-cocoa/40 hover:text-cocoa"
-                            title="Editar regla"
-                          >
-                            <Icon name="edit" size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => alternarActiva(regla)}
-                            className={`btn btn-ghost text-xs ${
-                              regla.activa ? 'text-cocoa/60 hover:text-rise' : 'text-sage'
-                            }`}
-                          >
-                            <Icon name="power" size={13} />
-                            {regla.activa ? 'Desactivar' : 'Activar'}
-                          </button>
-                        </div>
+                        {soloLectura ? (
+                          <span className="block text-center text-xs text-cocoa/30">—</span>
+                        ) : (
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => abrirEdicion(regla)}
+                              className="btn btn-ghost p-2 text-cocoa/40 hover:text-cocoa"
+                              title="Editar regla"
+                            >
+                              <Icon name="edit" size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => alternarActiva(regla)}
+                              className={`btn btn-ghost text-xs ${
+                                regla.activa ? 'text-cocoa/60 hover:text-rise' : 'text-sage'
+                              }`}
+                            >
+                              <Icon name="power" size={13} />
+                              {regla.activa ? 'Desactivar' : 'Activar'}
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -633,7 +677,19 @@ export default function AdminReglasCorreoPage() {
             </span>
           </div>
 
-          {lineas.length === 0 ? (
+          {errorLineas ? (
+            <div
+              role="alert"
+              className="flex items-center gap-2 py-3 text-sm"
+              style={{ color: '#a3402a' }}
+            >
+              <Icon name="alertTriangle" size={14} />
+              No se pudieron cargar las líneas de suministro.
+              <button type="button" onClick={cargar} className="btn btn-ghost ml-auto">
+                Reintentar
+              </button>
+            </div>
+          ) : lineas.length === 0 ? (
             <p className="text-sm text-cocoa/40 py-6">No hay líneas de suministro definidas.</p>
           ) : (
             <div className="overflow-x-auto -mx-2">
@@ -673,16 +729,20 @@ export default function AdminReglasCorreoPage() {
                         )}
                       </td>
                       <td>
-                        <div className="flex items-center justify-center">
-                          <button
-                            type="button"
-                            onClick={() => abrirLinea(linea)}
-                            className="btn btn-ghost p-2 text-cocoa/40 hover:text-cocoa"
-                            title={`Editar ${linea.nombre}`}
-                          >
-                            <Icon name="edit" size={15} />
-                          </button>
-                        </div>
+                        {soloLectura ? (
+                          <span className="block text-center text-xs text-cocoa/30">—</span>
+                        ) : (
+                          <div className="flex items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={() => abrirLinea(linea)}
+                              className="btn btn-ghost p-2 text-cocoa/40 hover:text-cocoa"
+                              title={`Editar ${linea.nombre}`}
+                            >
+                              <Icon name="edit" size={15} />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}
