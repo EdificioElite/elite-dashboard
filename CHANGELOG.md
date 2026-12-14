@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.33.1](https://github.com/EdificioElite/elite-dashboard/compare/v1.33.0...v1.33.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **api:** respaldo Gemini y periodo con guiones en la importación de Internet ([#288](https://github.com/EdificioElite/elite-dashboard/issues/288)) ([e52edd4](https://github.com/EdificioElite/elite-dashboard/commit/e52edd4ee135075bbc979865741a8608c04176ae))
+
 ## [1.33.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.32.1...v1.33.0) (2026-12-14)
 
 
