@@ -125,6 +125,11 @@ describe('extraerPDFDeEnlace: SSRF', () => {
     ['red privada 172.16/12', 'http://172.16.0.9/factura.pdf'],
     ['link-local', 'http://169.254.169.254/latest/meta-data'],
     ['IPv6 loopback', 'http://[::1]/factura.pdf'],
+    ['IPv4 mapeada en IPv6 (red privada)', 'http://[::ffff:192.168.20.50]:3001/x'],
+    ['IPv4 mapeada en IPv6 (link-local)', 'http://[::ffff:a9fe:a9fe]/latest/meta-data'],
+    ['IPv4 mapeada en IPv6 (loopback)', 'http://[::ffff:7f00:1]/factura.pdf'],
+    ['IPv4-compatible expandida', 'http://[0:0:0:0:0:ffff:127.0.0.1]/factura.pdf'],
+    ['IPv6 expandida (loopback)', 'http://[0:0:0:0:0:0:0:1]/factura.pdf'],
     ['esquema file', 'file:///etc/passwd'],
   ])('rechaza %s sin hacer la petición', async (_caso, url) => {
     const fetchFn = vi.fn();
@@ -132,6 +137,22 @@ describe('extraerPDFDeEnlace: SSRF', () => {
       html.replace('URL', url),
       'a',
       'https://excom.es',
+      fetchFn as any,
+      15,
+      resolverPublico,
+    );
+
+    expect(salida).toBeNull();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('rechaza un enlace a una IPv4 mapeada en IPv6 interna sin descargarla', async () => {
+    const fetchFn = vi.fn();
+
+    const salida = await extraerPDFDeEnlace(
+      html.replace('URL', 'http://[::ffff:192.168.20.50]:3001/x'),
+      'a',
+      undefined,
       fetchFn as any,
       15,
       resolverPublico,
@@ -219,8 +240,20 @@ describe('esDireccionPublica', () => {
     ['fc00::1', false],
     ['ff02::1', false],
     ['::ffff:192.168.20.50', false],
+    ['::ffff:7f00:1', false],
+    ['::ffff:a9fe:a9fe', false],
+    ['::ffff:c0a8:1432', false],
+    ['0:0:0:0:0:ffff:127.0.0.1', false],
+    ['0:0:0:0:0:0:0:1', false],
+    ['0:0:0:0:0:0:0:0', false],
+    ['fe80::1%en0', false],
+    ['[::1]', false],
+    ['::10.1.2.3', false],
     ['93.184.216.34', true],
     ['8.8.8.8', true],
+    ['::ffff:8.8.8.8', true],
+    ['::ffff:0808:0808', true],
+    ['2001:4860:4860::8888', true],
     ['2a02:2e02::1', true],
     ['no-es-una-ip', false],
   ])('%s → %s', (ip, esperado) => {

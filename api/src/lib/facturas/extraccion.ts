@@ -81,18 +81,84 @@ function ipv4Publica(ip: string): boolean {
   return true;
 }
 
+/**
+ * Expande una IPv6 a sus 8 grupos de 16 bits. Acepta corchetes, `%zona` y la
+ * forma con IPv4 al final (`::ffff:192.168.20.50`). Devuelve `null` si no es
+ * una IPv6 válida.
+ *
+ * Sin expandir no se puede saber qué hay realmente detrás de una dirección:
+ * `::ffff:192.168.20.50` y `[::ffff:c0a8:1432]` (como la normaliza la URL) son
+ * la misma IPv4 privada escrita de dos maneras.
+ */
+function expandirIPv6(ip: string): number[] | null {
+  let texto = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const zona = texto.indexOf('%');
+  if (zona !== -1) texto = texto.slice(0, zona);
+  if (texto === '') return null;
+
+  // IPv4 al final: se convierte en sus dos grupos de 16 bits.
+  if (texto.includes('.')) {
+    const separador = texto.lastIndexOf(':');
+    if (separador === -1) return null;
+
+    const octetos = texto.slice(separador + 1).split('.');
+    if (octetos.length !== 4) return null;
+    if (!octetos.every((octeto) => /^\d{1,3}$/.test(octeto) && Number(octeto) <= 255)) return null;
+
+    const [a, b, c, d] = octetos.map(Number);
+    const alto = ((a << 8) | b).toString(16);
+    const bajo = ((c << 8) | d).toString(16);
+    texto = `${texto.slice(0, separador)}:${alto}:${bajo}`;
+  }
+
+  const partes = texto.split('::');
+  if (partes.length > 2) return null;
+
+  const leerGrupos = (parte: string): number[] | null => {
+    if (parte === '') return [];
+    const grupos: number[] = [];
+    for (const grupo of parte.split(':')) {
+      if (!/^[0-9a-f]{1,4}$/.test(grupo)) return null;
+      grupos.push(Number.parseInt(grupo, 16));
+    }
+    return grupos;
+  };
+
+  const cabeza = leerGrupos(partes[0]);
+  const cola = partes.length === 2 ? leerGrupos(partes[1]) : [];
+  if (!cabeza || !cola) return null;
+
+  if (partes.length === 1) return cabeza.length === 8 ? cabeza : null;
+
+  const relleno = 8 - cabeza.length - cola.length;
+  if (relleno < 1) return null;
+  return [...cabeza, ...new Array<number>(relleno).fill(0), ...cola];
+}
+
 function ipv6Publica(ip: string): boolean {
-  const normalizada = ip.toLowerCase();
-  if (normalizada === '::' || normalizada === '::1') return false;
+  const grupos = expandirIPv6(ip);
+  if (!grupos) return false;
 
-  // IPv4 mapeada en IPv6 (`::ffff:192.168.20.50`).
-  const mapeada = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(normalizada);
-  if (mapeada) return ipv4Publica(mapeada[1]);
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = grupos;
+  const primerosCincoCero = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
 
-  const primerGrupo = Number.parseInt(normalizada.split(':')[0] || '0', 16);
-  if ((primerGrupo & 0xfe00) === 0xfc00) return false; // fc00::/7 (ULA)
-  if ((primerGrupo & 0xffc0) === 0xfe80) return false; // fe80::/10 (link-local)
-  if ((primerGrupo & 0xff00) === 0xff00) return false; // ff00::/8 (multicast)
+  // `::` (sin especificar) y `::1` (loopback), también en forma expandida.
+  if (primerosCincoCero && grupos.slice(5).every((grupo) => grupo === 0)) return false;
+  if (primerosCincoCero && g5 === 0 && g6 === 0 && g7 === 1) return false;
+
+  const ipv4Embebida = `${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`;
+
+  // IPv4 mapeada (`::ffff:0:0/96`): el destino real es la IPv4 de los últimos
+  // 32 bits, así que se valida como IPv4. Sin esto, `::ffff:192.168.20.50`
+  // pasaría el filtro y la API pediría un host interno.
+  if (primerosCincoCero && g5 === 0xffff) return ipv4Publica(ipv4Embebida);
+
+  // IPv4 compatible (`::/96`, ya descartados `::` y `::1` arriba).
+  if (primerosCincoCero && g5 === 0) return ipv4Publica(ipv4Embebida);
+
+  if ((g0 & 0xfe00) === 0xfc00) return false; // fc00::/7 (ULA)
+  if ((g0 & 0xffc0) === 0xfe80) return false; // fe80::/10 (link-local)
+  if ((g0 & 0xff00) === 0xff00) return false; // ff00::/8 (multicast)
   return true;
 }
 
