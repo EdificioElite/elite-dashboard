@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api/client';
 import ElectricidadChart, { SerieLinea } from '../components/ElectricidadChart';
 import DateRangeControls from '../components/DateRangeControls';
+import LineFilterControls from '../components/LineFilterControls';
 import FacturasElectricidadSection from '../components/FacturasElectricidadSection';
 import type { FacturaSuministro } from '../components/FacturasSuministroTable';
 import type { ResumenMes } from '../components/FacturasSuministroChart';
@@ -69,9 +70,10 @@ function Cabecera() {
 export default function ElectricidadPage() {
   const [resumen, setResumen] = useState<Resumen | null>(null);
   const [series, setSeries] = useState<Series | null>(null);
-  const [preset, setPreset] = useState<Preset | null>('30d');
-  const [desdeInput, setDesdeInput] = useState(() => toDatetimeLocal(applyPreset('30d').desde));
-  const [hastaInput, setHastaInput] = useState(() => toDatetimeLocal(applyPreset('30d').hasta));
+  const [preset, setPreset] = useState<Preset | null>('1a');
+  const [desdeInput, setDesdeInput] = useState(() => toDatetimeLocal(applyPreset('1a').desde));
+  const [hastaInput, setHastaInput] = useState(() => toDatetimeLocal(applyPreset('1a').hasta));
+  const [lineaSeleccionada, setLineaSeleccionada] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(false);
   const peticionSerie = useRef(0);
@@ -109,17 +111,21 @@ export default function ElectricidadPage() {
   const cargarSeries = useCallback(() => {
     const desde = desdeInput.slice(0, 10);
     const hasta = hastaInput.slice(0, 10);
-    if (!desde || !hasta) return;
+    if (preset !== 'all' && (!desde || !hasta)) return;
 
+    const url =
+      preset === 'all'
+        ? '/electricidad/series?rango=all'
+        : `/electricidad/series?desde=${desde}&hasta=${hasta}`;
     const peticion = ++peticionSerie.current;
-    apiFetch<Series>(`/electricidad/series?desde=${desde}&hasta=${hasta}`)
+    apiFetch<Series>(url)
       .then((datos) => {
         if (peticion === peticionSerie.current) setSeries(datos);
       })
       .catch(() => {
         if (peticion === peticionSerie.current) setError(true);
       });
-  }, [desdeInput, hastaInput]);
+  }, [desdeInput, hastaInput, preset]);
 
   const handlePresetChange = (nuevo: Preset) => {
     setPreset(nuevo);
@@ -180,24 +186,55 @@ export default function ElectricidadPage() {
   }
 
   const sinDatosDatadis = !resumen.ultimoDato;
+  const lineasFiltro = resumen.lineas.map(({ nombre, color }) => ({ nombre, color }));
+  const lineasResumen = lineaSeleccionada
+    ? resumen.lineas.filter((linea) => linea.nombre === lineaSeleccionada)
+    : resumen.lineas;
+  const lineasSeries = (series?.lineas ?? []).filter(
+    (linea) => !lineaSeleccionada || linea.nombre === lineaSeleccionada,
+  );
 
   return (
     <div className="page-in">
       <main className="max-w-[1180px] mx-auto px-6 flex flex-col gap-[22px] pb-10">
         <Cabecera />
 
+        <DateRangeControls
+          preset={preset}
+          desdeInput={desdeInput}
+          hastaInput={hastaInput}
+          onPresetChange={handlePresetChange}
+          onCustomApply={handleCustomApply}
+          incluirTodo
+          lineFilter={
+            lineasFiltro.length > 0 ? (
+              <LineFilterControls
+                lineas={lineasFiltro}
+                value={lineaSeleccionada}
+                onChange={setLineaSeleccionada}
+              />
+            ) : undefined
+          }
+        />
+
         {sinDatosDatadis ? (
           <p className="text-sm text-cocoa/60">Todavía no hay datos de consumo eléctrico.</p>
         ) : (
           <>
-            <p className="text-xs text-cocoa/50">
-              Datos de Datadis. Último dato: {fechaCompleta(resumen.ultimoDato)}. Se actualiza cada
-              día a las 06:00; Datadis publica con 1–2 días de retraso.
-            </p>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span className="eyebrow">Estado actual</span>
+              <p className="text-xs text-cocoa/50">
+                Datos de Datadis. Último dato: {fechaCompleta(resumen.ultimoDato)}. Se actualiza cada
+                día a las 06:00; Datadis publica con 1–2 días de retraso.
+              </p>
+            </div>
 
             <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-              {resumen.lineas.map((linea) => (
-                <article key={linea.cups} className="glass p-5">
+              {lineasResumen.map((linea) => (
+                <article
+                  key={linea.cups}
+                  className={`glass p-5 ${lineaSeleccionada ? 'md:col-span-2 xl:col-span-4' : ''}`}
+                >
                   <div className="flex items-center gap-2">
                     <span
                       className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -235,18 +272,21 @@ export default function ElectricidadPage() {
               ))}
             </section>
 
-            <DateRangeControls
-              preset={preset}
-              desdeInput={desdeInput}
-              hastaInput={hastaInput}
-              onPresetChange={handlePresetChange}
-              onCustomApply={handleCustomApply}
-            />
-
             {series && (
-              <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {series.lineas.map((linea) => (
-                  <ElectricidadChart key={linea.cups} linea={linea} agregacion={series.agregacion} />
+              <section
+                className={
+                  lineaSeleccionada
+                    ? 'grid grid-cols-1 gap-4'
+                    : 'grid grid-cols-1 lg:grid-cols-2 gap-4'
+                }
+              >
+                {lineasSeries.map((linea) => (
+                  <ElectricidadChart
+                    key={linea.cups}
+                    linea={linea}
+                    agregacion={series.agregacion}
+                    height={lineaSeleccionada ? 240 : 180}
+                  />
                 ))}
               </section>
             )}
@@ -259,6 +299,9 @@ export default function ElectricidadPage() {
           cargando={facturasCargando}
           error={facturasError}
           onReintentar={cargarFacturas}
+          lineaSeleccionada={lineaSeleccionada}
+          desde={desdeInput}
+          hasta={hastaInput}
         />
       </main>
     </div>

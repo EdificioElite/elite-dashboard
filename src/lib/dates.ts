@@ -13,10 +13,13 @@ export function fromDatetimeLocal(val: string) {
   return val + ':00';
 }
 
-export type Preset = '24h' | '7d' | '30d' | '3m' | '1a';
+export type Preset = '24h' | '7d' | '30d' | '3m' | '1a' | 'all';
 
 export function applyPreset(preset: Preset): { desde: string; hasta: string } {
   const now = new Date();
+  if (preset === 'all') {
+    return { desde: '2000-01-01T00:00', hasta: toLocalISO(now) };
+  }
   const start = new Date(now);
   start.setMinutes(0, 0, 0);
   switch (preset) {

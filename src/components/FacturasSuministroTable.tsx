@@ -66,6 +66,8 @@ interface Props {
   /** Muestra la línea de suministro (Electricidad). */
   mostrarLinea?: boolean;
   titulo?: string;
+  /** Mensaje cuando no hay facturas (por ejemplo, con filtros activos). */
+  mensajeVacio?: string;
 }
 
 export default function FacturasSuministroTable({
@@ -74,6 +76,7 @@ export default function FacturasSuministroTable({
   descargandoId = null,
   mostrarLinea = false,
   titulo = 'Facturas',
+  mensajeVacio = 'No hay facturas disponibles',
 }: Props) {
   return (
     <div className="glass p-[26px]">
@@ -88,7 +91,7 @@ export default function FacturasSuministroTable({
       </div>
 
       {facturas.length === 0 ? (
-        <p className="text-sm text-cocoa/44 py-8">No hay facturas disponibles</p>
+        <p className="text-sm text-cocoa/44 py-8">{mensajeVacio}</p>
       ) : (
         <div className="overflow-x-auto -mx-2">
           <table className="table-glass">

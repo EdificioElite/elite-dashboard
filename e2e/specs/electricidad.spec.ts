@@ -69,7 +69,7 @@ test.describe('Electricidad', () => {
       await expect(ultima).toBeVisible();
       await expect(ultima).toContainText(PERIODO_NOVIEMBRE);
 
-      const total = page.locator('article', { hasText: 'Total 12 meses' });
+      const total = page.locator('article', { hasText: 'Total del periodo' });
       await expect(total).toContainText(TOTAL_NOVIEMBRE);
       await expect(total).toContainText('1 mes con factura');
 
@@ -80,6 +80,19 @@ test.describe('Electricidad', () => {
     test('el gráfico mensual agrupa las cuatro líneas en un solo mes', async ({ page }) => {
       const grafico = page.locator('[aria-label="Importe mensual"]');
       await expect(grafico.getByText('nov 26', { exact: true })).toBeVisible();
+    });
+
+    test('el filtro de línea deja solo las facturas de esa línea', async ({ page }) => {
+      const bloque = page.getByRole('region', { name: 'Facturas eléctricas' });
+      const tabla = bloque.locator('table');
+
+      await page.getByRole('button', { name: 'Garaje', exact: true }).click();
+      await expect(tabla.locator('tbody tr')).toHaveCount(1);
+      await expect(tabla.getByText('38,20 €', { exact: true })).toBeVisible();
+      await expect(bloque.getByText('Facturas · Garaje', { exact: true })).toBeVisible();
+
+      await page.getByRole('button', { name: 'Todas', exact: true }).click();
+      await expect(tabla.locator('tbody tr')).toHaveCount(FACTURAS_NOVIEMBRE.length);
     });
   });
 });

@@ -34,9 +34,11 @@ function etiqueta(fecha: string, agregacion: 'dia' | 'mes'): string {
 export default function ElectricidadChart({
   linea,
   agregacion,
+  height = 180,
 }: {
   linea: SerieLinea;
   agregacion: 'dia' | 'mes';
+  height?: number;
 }) {
   return (
     <figure className="glass p-4 m-0">
@@ -44,7 +46,7 @@ export default function ElectricidadChart({
         {linea.nombre} · {agregacion === 'mes' ? 'mensual' : 'diaria'}
       </figcaption>
       <div className={chartTooltipSpaceClass}>
-        <ResponsiveContainer width="100%" height={180}>
+        <ResponsiveContainer width="100%" height={height}>
           <BarChart data={linea.datos} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
             <CartesianGrid strokeDasharray="2 4" stroke="rgba(58,47,36,.06)" vertical={false} />
             <XAxis

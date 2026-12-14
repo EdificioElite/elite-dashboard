@@ -35,6 +35,8 @@ interface Props {
    * reutiliza la misma tarjeta para el consumo (kWh).
    */
   metrica?: 'importe' | 'consumo';
+  /** Mensaje cuando no hay datos (por ejemplo, con filtros activos). */
+  mensajeVacio?: string;
 }
 
 export default function FacturasSuministroChart({
@@ -43,6 +45,7 @@ export default function FacturasSuministroChart({
   color = '#4A5F7A',
   serie = 'Importe',
   metrica = 'importe',
+  mensajeVacio = 'No hay datos mensuales disponibles',
 }: Props) {
   const unidad = metrica === 'consumo' ? 'kWh' : '€';
 
@@ -62,7 +65,7 @@ export default function FacturasSuministroChart({
           </div>
           <span className="eyebrow">{titulo}</span>
         </div>
-        <p className="text-sm text-cocoa/44">No hay datos mensuales disponibles</p>
+        <p className="text-sm text-cocoa/44">{mensajeVacio}</p>
       </div>
     );
   }

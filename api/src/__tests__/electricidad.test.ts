@@ -115,6 +115,31 @@ describe('GET /api/electricidad', () => {
     expect((await request(app()).get('/api/electricidad/series?rango=toString').set(auth)).status).toBe(400);
   });
 
+  it('agrega todo el histórico con rango=all', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ desde: '2025-06-01', hasta: '2026-12-11' }] })
+      .mockResolvedValueOnce({ rows: [
+        { cups: 'ES0022000001333432EV1P', fecha: '2025-06', kwh: 10 },
+        { cups: 'ES0022000001333432EV1P', fecha: '2026-12', kwh: 20 },
+      ] });
+
+    const res = await request(app())
+      .get('/api/electricidad/series?rango=all')
+      .set('Authorization', `Bearer ${token()}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      rango: 'all',
+      desde: '2025-06-01',
+      hasta: '2026-12-11',
+      agregacion: 'mes',
+    });
+    const datos = res.body.lineas.find((l: any) => l.nombre === 'Aerotermia').datos;
+    expect(datos).toHaveLength(19);
+    expect(datos[0]).toEqual({ fecha: '2025-06', kwh: 10 });
+    expect(datos[18]).toEqual({ fecha: '2026-12', kwh: 20 });
+  });
+
   it('agrega 12 meses para 365d', async () => {
     mockQuery
       .mockResolvedValueOnce({ rows: [{ ultimo: '2026-12-11' }] })

@@ -31,9 +31,9 @@ describe('ElectricidadPage', () => {
       return Promise.resolve(String(url).includes('resumen') ? resumen : series);
     });
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
-    await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Socorro' })).toBeInTheDocument());
     expect(screen.getByRole('heading', { name: /electricidad/i })).toBeInTheDocument();
-    expect(screen.getByText('Aerotermia')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Aerotermia' })).toBeInTheDocument();
     expect(screen.getByText('Estimada')).toBeInTheDocument();
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   });
@@ -47,7 +47,7 @@ describe('ElectricidadPage', () => {
       .filter(([url]) => String(url).includes('/electricidad/series')).length;
 
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
-    await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Socorro' })).toBeInTheDocument());
     await waitFor(() => expect(seriesCalls()).toBe(1));
     await userEvent.click(screen.getByRole('tab', { name: '3 meses' }));
     await waitFor(() => expect(seriesCalls()).toBe(2));
@@ -70,7 +70,7 @@ describe('ElectricidadPage', () => {
       return Promise.resolve(String(url).includes('resumen') ? resumen : series);
     });
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
-    await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Socorro' })).toBeInTheDocument());
 
     await userEvent.click(screen.getByRole('button', { name: /—/ }));
     fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-11-01T00:00' } });
@@ -98,7 +98,7 @@ describe('ElectricidadPage', () => {
     });
 
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
-    await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Socorro' })).toBeInTheDocument());
     await userEvent.click(screen.getByRole('tab', { name: '3 meses' }));
     await userEvent.click(screen.getByRole('tab', { name: '1 año' }));
 
