@@ -14,6 +14,7 @@ registrarTareas(planificador, {
   datadisPassword: config.datadisPassword,
   imapUser: config.imapUser,
   imapPass: config.imapPass,
+  facturasEmailEnabled: config.facturasEmailEnabled,
 });
 
 const server = app.listen(config.port, () => {

@@ -7,6 +7,8 @@ export interface TareasDeps {
   datadisPassword?: string;
   imapUser: string;
   imapPass: string;
+  /** La tarea de correo queda apagada salvo activación explícita. */
+  facturasEmailEnabled?: boolean;
   handlerDatadis?: () => Promise<void>;
   handlerFacturas?: () => Promise<void>;
 }
@@ -26,7 +28,7 @@ export function registrarTareas(planificador: Planificador, deps: TareasDeps): v
     });
   }
 
-  if (deps.imapUser && deps.imapPass) {
+  if (deps.facturasEmailEnabled === true && deps.imapUser && deps.imapPass) {
     planificador.registrarTarea({
       nombre: 'facturas-email',
       expresion: '5 * * * *',

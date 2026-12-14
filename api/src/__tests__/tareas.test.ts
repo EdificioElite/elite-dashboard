@@ -57,10 +57,21 @@ describe('registrarTareas', () => {
 
   it('registra facturas-email cada hora al minuto 5 con credenciales IMAP', () => {
     const p = planificador();
-    registrarTareas(p, { schedulerEnabled: true, imapUser: 'u', imapPass: 'p', handlerFacturas: vi.fn() });
+    registrarTareas(p, {
+      schedulerEnabled: true, imapUser: 'u', imapPass: 'p',
+      facturasEmailEnabled: true, handlerFacturas: vi.fn(),
+    });
     expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({
       nombre: 'facturas-email', expresion: '5 * * * *',
     }));
+  });
+
+  it('no registra facturas-email sin activación explícita', () => {
+    const p = planificador();
+    registrarTareas(p, {
+      schedulerEnabled: true, imapUser: 'u', imapPass: 'p', handlerFacturas: vi.fn(),
+    });
+    expect(p.registrarTarea).not.toHaveBeenCalled();
   });
 
   it('registra datadis y facturas de forma independiente', () => {
@@ -78,7 +89,7 @@ describe('registrarTareas', () => {
     const p = planificador();
     registrarTareas(p, {
       schedulerEnabled: true,
-      imapUser: 'u', imapPass: 'p', handlerFacturas: vi.fn(),
+      imapUser: 'u', imapPass: 'p', facturasEmailEnabled: true, handlerFacturas: vi.fn(),
     });
     expect(p.registrarTarea).toHaveBeenCalledTimes(1);
     expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({
@@ -95,6 +106,7 @@ describe('registrarTareas', () => {
       schedulerEnabled: true,
       imapUser: 'u',
       imapPass: 'p',
+      facturasEmailEnabled: true,
       handlerFacturas: vi.fn(),
     });
     expect(p.estado()).toEqual([
