@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.36.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.35.0...v1.36.0) (2026-12-14)
+
+
+### Features
+
+* **web:** filtros únicos de periodo y línea en Electricidad ([#295](https://github.com/EdificioElite/elite-dashboard/issues/295)) ([e1ff22b](https://github.com/EdificioElite/elite-dashboard/commit/e1ff22be9bbe3b5e8dbc855ce177d5ad2da5f05a))
+
 ## [1.35.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.34.0...v1.35.0) (2026-12-14)
 
 
