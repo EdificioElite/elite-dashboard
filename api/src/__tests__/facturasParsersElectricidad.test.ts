@@ -47,6 +47,34 @@ describe('parser Iberdrola electricidad', () => {
     });
   });
 
+  it('marca revisar si falta el periodo', () => {
+    expect(parseTextoIberdrola('Importe total: 412,35 €', ctx)).toMatchObject({
+      periodoInicio: null,
+      periodoFin: null,
+      importe: 412.35,
+      confianza: 'baja',
+    });
+  });
+
+  it('acepta texto entre "importe total" y los dos puntos', () => {
+    expect(parseTextoIberdrola('Importe total factura: 412,35 €', ctx)).toMatchObject({
+      importe: 412.35,
+    });
+  });
+
+  it('lee el consumo con decimales sin dejarlo a null', () => {
+    const conDecimales = `
+      Periodo de facturación: 01/10/2026 - 31/10/2026
+      Consumo: 3.120,5 kWh
+      Importe total: 412,35 €
+    `;
+    expect(parseTextoIberdrola(conDecimales, ctx)).toMatchObject({
+      consumo: 3120.5,
+      unidadConsumo: 'kWh',
+      confianza: 'alta',
+    });
+  });
+
   it('registra los parsers de eléctrica y agua', () => {
     expect(getParser('iberdrola-electricidad')?.nombre).toBe('iberdrola-electricidad');
     expect(getParser('canal-agua')?.nombre).toBe('canal-agua');

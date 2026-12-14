@@ -6,8 +6,13 @@ const RE_NUM_FACTURA = /n[úu]mero\s+de\s+factura\s*:\s*([A-Z0-9-]+)/i;
 const RE_CONTRATO = /(?:n[úu]mero\s+de\s+)?contrato\s*:\s*(\d+)/i;
 const RE_PERIODO =
   /periodo(?:\s+de\s+facturaci[oó]n)?\s*:\s*(\d{2}\/\d{2}\/\d{4})\s*[-–]\s*(\d{2}\/\d{2}\/\d{4})/i;
-const RE_CONSUMO = /consumo\s*:\s*([\d.]+)\s*kwh/i;
-const RE_IMPORTE = /importe\s+total\s*:\s*([\d.]+,\d{2})\s*€/i;
+// Acepta enteros con separador de miles y decimales con coma ("3.120,5 kWh"),
+// que `numeroES` normaliza a número. Sin decimales, `3.120` sigue siendo 3120.
+const RE_CONSUMO = /consumo\s*:\s*([\d.]+(?:,\d+)?)\s*kwh/i;
+// Misma tolerancia que Excom: admite texto entre "importe total" y los dos
+// puntos ("Importe total factura:"), pero exige el símbolo `€` para no
+// confundirlo con bases imponibles o IVA.
+const RE_IMPORTE = /importe\s+total(?:\s+[^\s:]+){0,3}\s*:\s*([\d.]+,\d{2})\s*€/i;
 
 /**
  * Parser determinista de las facturas de electricidad de Iberdrola: busca el
