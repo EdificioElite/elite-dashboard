@@ -86,6 +86,7 @@ describe('importarFacturasInternet', () => {
         emailMessageId: null,
         estado: 'revisar',
         motivoEstado: 'importado desde Drive',
+        claseFactura: 'consumo',
         datos: {
           ocr: true,
           importado: 'n8n',

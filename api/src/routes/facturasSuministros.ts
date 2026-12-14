@@ -35,6 +35,7 @@ const CAMPOS_FACTURA = `
   f.unidad_consumo,
   f.estado,
   f.motivo_estado,
+  f.clase_factura,
   f.nombre_archivo,
   (f.drive_file_id IS NOT NULL) AS tiene_pdf,
   f.created_at,

@@ -187,6 +187,7 @@ export async function importarFacturasInternet(
         emailMessageId: null,
         estado,
         motivoEstado: estado === 'revisar' ? 'importado desde Drive' : null,
+        claseFactura: 'consumo',
         datos: {
           ...datos.datos,
           importado: 'n8n',

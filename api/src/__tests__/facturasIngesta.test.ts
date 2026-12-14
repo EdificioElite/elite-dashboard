@@ -106,6 +106,7 @@ describe('ingestarFacturas', () => {
     expect(d.subirPDF).toHaveBeenCalledWith(expect.any(Buffer), '2026-12.pdf', 'Internet');
     expect(d.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({
       clave: 'internet:2026-12', tipo: 'internet', importe: 59.9, estado: 'procesada',
+      claseFactura: 'consumo',
     }));
     expect(d.marcarEmail).toHaveBeenCalledWith(expect.objectContaining({ messageId: '<a@b>', estado: 'procesado' }));
     expect(getParser).toHaveBeenCalledWith('excom-internet');
@@ -512,6 +513,7 @@ describe('ingestarFacturas: estados y limpieza', () => {
         periodoInicio: '2025-11-03',
         periodoFin: '2025-11-03',
         nombreArchivo: '2025-11.pdf',
+        claseFactura: 'especial',
       }),
     );
   });

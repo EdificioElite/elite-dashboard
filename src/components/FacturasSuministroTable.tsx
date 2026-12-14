@@ -24,6 +24,7 @@ export interface FacturaSuministro {
   unidad_consumo?: 'kWh' | 'm3' | null;
   tiene_pdf: boolean;
   estado?: string;
+  clase_factura?: 'consumo' | 'especial';
 }
 
 /** Importe formateado, o «—» si la factura no trae importe. */
@@ -116,6 +117,11 @@ export default function FacturasSuministroTable({
                           />
                         )}
                         {factura.linea_nombre || '—'}
+                        {factura.clase_factura === 'especial' && (
+                          <span className="ml-1 inline-flex items-center rounded-full bg-accent-soft/40 px-1.5 py-0.5 text-[10px] font-semibold text-accent-dark">
+                            Especial
+                          </span>
+                        )}
                       </span>
                     </td>
                   )}
