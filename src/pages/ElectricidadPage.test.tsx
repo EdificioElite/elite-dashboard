@@ -28,6 +28,21 @@ it('muestra el bloque de facturas con las cuatro líneas', async () => {
   expect(await screen.findByText('Facturas')).toBeInTheDocument();
   expect(await screen.findByText('Aerotermia')).toBeInTheDocument();
   expect(await screen.findByText(/412,35/)).toBeInTheDocument();
+
+  // Tarjetas: la ventana de 12 meses (un único mes en el fixture) y el coste
+  // medio (412,35 € / 3.120 kWh ≈ 0,132 €/kWh). El importe de las tarjetas se
+  // parte en dos tamaños, así que se comprueba el texto completo de la tarjeta.
+  const tarjetaTotal = screen.getByText('Total 12 meses').closest('article');
+  expect(tarjetaTotal).not.toBeNull();
+  expect(tarjetaTotal).toHaveTextContent('412,35 €');
+
+  const tarjetaCoste = screen.getByText('Coste medio').closest('article');
+  expect(tarjetaCoste).not.toBeNull();
+  expect(tarjetaCoste).toHaveTextContent('0,132 €/kWh');
+
+  // Las dos gráficas comparten la ventana de 12 meses de las tarjetas.
+  expect(screen.getByText('Importe mensual')).toBeInTheDocument();
+  expect(screen.getByText('Consumo mensual')).toBeInTheDocument();
 });
 
 it('descarga la factura con el helper autenticado', async () => {

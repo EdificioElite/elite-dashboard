@@ -142,6 +142,9 @@ export default function FacturasElectricidadSection({
   // agrupa por mes y línea), no sobre las filas: en Electricidad hay hasta
   // cuatro filas por mes (una por línea) y la ventana debe seguir siendo de 12
   // meses.
+  // Las tarjetas y las gráficas comparten la misma ventana: los últimos 12
+  // meses agregados por mes. La gráfica vuelve a agrupar por mes (operación
+  // idempotente sobre una fila por mes), así que recibe ya el recorte.
   const meses = agruparResumenPorMes(filas).slice(-12);
   const total12 = meses.length > 0 ? meses.reduce((suma, mes) => suma + mes.importe, 0) : null;
   const consumo12 = meses.reduce((suma, mes) => suma + mes.consumo, 0);
@@ -206,13 +209,13 @@ export default function FacturasElectricidadSection({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <FacturasSuministroChart
-          data={filas}
+          data={meses}
           titulo="Importe mensual"
           serie="Importe"
           color={COLOR_IMPORTE}
         />
         <FacturasSuministroChart
-          data={filas}
+          data={meses}
           titulo="Consumo mensual"
           serie="Consumo"
           metrica="consumo"
