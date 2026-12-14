@@ -32,6 +32,13 @@ describe('parseArgs', () => {
   it('devuelve carpeta null si no se indica', () => {
     expect(parseArgs([])).toEqual({ carpeta: null, dryRun: false });
   });
+
+  it('no consume la siguiente opción como carpeta y conserva dry-run', () => {
+    expect(parseArgs(['--carpeta', '--dry-run', '--carpeta', 'abc'])).toEqual({
+      carpeta: 'abc',
+      dryRun: true,
+    });
+  });
 });
 
 describe('ejecutarImportacionCli', () => {
@@ -63,14 +70,17 @@ describe('ejecutarImportacionCli', () => {
     expect(listar).not.toHaveBeenCalled();
   });
 
-  it('importa con la línea de Internet y devuelve 0', async () => {
+  it('importa con la línea de Internet activa y devuelve 0', async () => {
     const importar = vi.fn(async () => ({
       encontrados: 1,
       importados: 1,
       saltados: 0,
       errores: 0,
     }));
-    const cargarLineas = vi.fn(async () => [LINEA]);
+    const cargarLineas = vi.fn(async () => [
+      { ...LINEA, id: 6, activa: false },
+      LINEA,
+    ]);
 
     const codigo = await ejecutarImportacionCli(['--carpeta', 'carpeta'], {
       cargarLineas,

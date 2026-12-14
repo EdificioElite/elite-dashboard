@@ -33,8 +33,9 @@ del enlace caducado.
   *upsert* en `facturas_suministro` con `drive_file_id` y nombre originales.
   Si falta la extensión en el nombre, se añade `.pdf` en la fila.
 - La fila entra con `tipo = 'internet'`, `proveedor = 'excom'`, la línea
-  `Internet`, `estado = 'revisar'` (OCR, confianza media) y
-  `datos.importado = 'n8n'` / `datos.importadoEn`.
+  `Internet`, `datos.importado = 'n8n'` / `datos.importadoEn`. Por defecto queda
+  en `estado = 'revisar'`; solo pasa a `procesada` si el parser da confianza
+  alta y hay una línea identificada (con OCR lo normal es `revisar`).
 - Idempotencia: se salta un PDF si ya hay una factura con ese `drive_file_id`;
   si ya existe la misma `clave` (`internet:YYYY-MM`), no se sobrescribe.
 - Los errores de un PDF no abortan el resto. El resumen final indica

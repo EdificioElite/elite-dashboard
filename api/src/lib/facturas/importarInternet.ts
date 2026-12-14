@@ -33,6 +33,9 @@ export interface ImportarDeps {
   upsert?: (fila: FilaFactura) => Promise<void>;
   linea?: LineaSuministro | null;
   ahora?: () => Date;
+  logger?: {
+    warn: (...args: unknown[]) => void;
+  };
 }
 
 function nombrePdf(nombre: string): string {
@@ -91,6 +94,7 @@ export async function importarFacturasInternet(
     upsert: over.upsert ?? upsertFactura,
     linea: over.linea ?? null,
     ahora: over.ahora ?? (() => new Date()),
+    logger: over.logger ?? logger,
   };
 
   const archivos = await deps.listar(carpeta);
@@ -156,8 +160,11 @@ export async function importarFacturasInternet(
       resultado.importados += 1;
     } catch (err) {
       resultado.errores += 1;
-      logger.warn(
-        { err, archivo: archivo.nombre, driveFileId: archivo.id },
+      // No se loguea el error completo: los errores de googleapis pueden
+      // incluir las cabeceras de la petición con el token OAuth.
+      const motivo = err instanceof Error ? err.message : String(err);
+      deps.logger.warn(
+        { motivo, archivo: archivo.nombre, driveFileId: archivo.id },
         'No se pudo importar un PDF de Internet desde Drive',
       );
     }

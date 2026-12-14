@@ -3,6 +3,7 @@ import type { ArchivoDrive } from '../lib/googleDrive';
 import { importarFacturasInternet } from '../lib/facturas/importarInternet';
 import type { ResultadoImportacion } from '../lib/facturas/importarInternet';
 import { cargarLineas } from '../lib/facturas/repositorio';
+import { resolverLinea } from '../lib/facturas/reglas';
 import type { LineaSuministro } from '../lib/facturas/tipos';
 import { logger } from '../lib/logger';
 
@@ -36,8 +37,10 @@ export function parseArgs(argv: string[]): ArgsImportacion {
     }
     if (arg === '--carpeta') {
       const valor = argv[i + 1];
-      carpeta = valor && !valor.startsWith('--') ? valor : null;
-      i += 1;
+      if (valor && !valor.startsWith('--')) {
+        carpeta = valor;
+        i += 1;
+      }
     }
   }
 
@@ -72,7 +75,7 @@ export async function ejecutarImportacionCli(
   }
 
   const lineas = await (deps.cargarLineas ?? cargarLineas)();
-  const linea = lineas.find((candidata) => candidata.tipo === 'internet') ?? null;
+  const linea = resolverLinea(lineas, 'internet', null);
   const resultado = await (deps.importar ?? importarFacturasInternet)(carpeta, { linea });
   log.info(resultado, 'Importación de facturas de Internet completada');
   return 0;
@@ -82,7 +85,8 @@ if (require.main === module) {
   ejecutarImportacionCli(process.argv.slice(2))
     .then((codigo) => process.exit(codigo))
     .catch((err) => {
-      logger.error({ err }, 'Importación de facturas de Internet fallida');
+      const motivo = err instanceof Error ? err.message : String(err);
+      logger.error({ motivo }, 'Importación de facturas de Internet fallida');
       process.exit(1);
     });
 }

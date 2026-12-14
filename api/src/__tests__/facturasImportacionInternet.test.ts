@@ -95,6 +95,25 @@ describe('importarFacturasInternet', () => {
     );
   });
 
+  it('loguea solo el motivo del fallo, sin el error completo', async () => {
+    const logger = { warn: vi.fn() };
+    const d = deps({
+      parsear: vi.fn(async () => {
+        throw new Error('token secreto');
+      }),
+      logger,
+    });
+
+    const resultado = await importarFacturasInternet('carpeta', d);
+
+    expect(resultado).toEqual({ encontrados: 1, importados: 0, saltados: 0, errores: 1 });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ motivo: 'token secreto', archivo: '2025-08.pdf' }),
+      expect.any(String),
+    );
+    expect(logger.warn.mock.calls[0][0]).not.toHaveProperty('err');
+  });
+
   it('continúa con el siguiente PDF si uno falla al parsear', async () => {
     const d = deps({
       listar: async () => [
