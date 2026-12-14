@@ -110,9 +110,9 @@ it('filtra Datadis y facturas con la barra única de periodo y línea', async ()
   expect(screen.getByText('Garaje · mensual')).toBeInTheDocument();
   expect(screen.getByText('Facturas · Garaje')).toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole('tab', { name: 'Todo' }));
-  expect(calls).toContain('/electricidad/series?rango=all');
-  expect(screen.getByRole('button', { name: /Todo el histórico/ })).toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: '24h' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: 'Todo' })).not.toBeInTheDocument();
+  expect(calls.some((url) => url.includes('rango=all'))).toBe(false);
 });
 
 it('muestra un estado vacío discreto si no hay facturas eléctricas', async () => {

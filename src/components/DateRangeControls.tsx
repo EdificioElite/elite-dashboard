@@ -10,26 +10,23 @@ interface DateRangeControlsProps {
   hastaInput: string;
   onPresetChange: (preset: Preset) => void;
   onCustomApply: (desde: string, hasta: string) => void;
-  /** Añade el preset `Todo` (histórico completo). */
-  incluirTodo?: boolean;
+  /** Subconjunto de presets a mostrar; por defecto todos. */
+  presets?: Preset[];
   /** Contenido extra dentro de la misma barra (filtro de línea). */
   lineFilter?: ReactNode;
 }
 
-const PRESET_OPTIONS: { key: Preset; label: string }[] = [
-  { key: '24h', label: '24h' },
-  { key: '7d', label: '7 dias' },
-  { key: '30d', label: '30 dias' },
-  { key: '3m', label: '3 meses' },
-  { key: '1a', label: '1 año' },
-];
+const PRESET_LABELS: Record<Preset, string> = {
+  '24h': '24h',
+  '7d': '7 dias',
+  '30d': '30 dias',
+  '3m': '3 meses',
+  '1a': '1 año',
+};
 
-function formatRangeLabel(
-  desdeInput: string,
-  hastaInput: string,
-  preset: Preset | null,
-): string {
-  if (preset === 'all') return 'Todo el histórico';
+const PRESET_KEYS: Preset[] = ['24h', '7d', '30d', '3m', '1a'];
+
+function formatRangeLabel(desdeInput: string, hastaInput: string): string {
   if (!desdeInput || !hastaInput) return 'Personalizado';
   const d = new Date(desdeInput);
   const h = new Date(hastaInput);
@@ -49,12 +46,13 @@ export default function DateRangeControls({
   hastaInput,
   onPresetChange,
   onCustomApply,
-  incluirTodo = false,
+  presets,
   lineFilter,
 }: DateRangeControlsProps) {
-  const opciones = incluirTodo
-    ? [...PRESET_OPTIONS, { key: 'all' as const, label: 'Todo' }]
-    : PRESET_OPTIONS;
+  const opciones = (presets ?? PRESET_KEYS).map((key) => ({
+    key,
+    label: PRESET_LABELS[key],
+  }));
   const [open, setOpen] = useState(false);
   const [localDesde, setLocalDesde] = useState('');
   const [localHasta, setLocalHasta] = useState('');
@@ -148,7 +146,7 @@ export default function DateRangeControls({
             <line x1="8" y1="2" x2="8" y2="6" />
             <line x1="3" y1="10" x2="21" y2="10" />
           </svg>
-          <span>{formatRangeLabel(desdeInput, hastaInput, preset)}</span>
+          <span>{formatRangeLabel(desdeInput, hastaInput)}</span>
         </button>
         {open && createPortal(
           <div ref={popoverRef} className="glass rounded-md p-4 min-w-[280px]" style={{ position: 'fixed', top: popoverStyle.top, left: popoverStyle.left, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box', boxShadow: '0 4px 24px rgba(30,20,10,0.12), 0 1px 0 rgba(255,255,255,0.4) inset', zIndex: 9999 }}>

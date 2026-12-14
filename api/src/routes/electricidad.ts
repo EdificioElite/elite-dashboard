@@ -228,29 +228,6 @@ router.get('/electricidad/series', authMiddleware, async (req: Request, res: Res
       return;
     }
 
-    if (rangoQuery === 'all') {
-      const rangoResult = await query(
-        `SELECT to_char(MIN(fecha), 'YYYY-MM-DD') AS desde,
-                to_char(MAX(fecha), 'YYYY-MM-DD') AS hasta
-           FROM consumos_electricos`,
-      );
-      const desde = (rangoResult.rows[0]?.desde as string | null) ?? null;
-      const hasta = (rangoResult.rows[0]?.hasta as string | null) ?? null;
-      if (!desde || !hasta) {
-        res.json({
-          rango: 'all',
-          desde: null,
-          hasta: null,
-          agregacion: 'mes',
-          lineas: LINEAS.map((linea) => ({ ...linea, datos: [] })),
-        });
-        return;
-      }
-      const lineas = await consultarSeries(desde, hasta, 'mes');
-      res.json({ rango: 'all', desde, hasta, agregacion: 'mes', lineas });
-      return;
-    }
-
     const rango = String(rangoQuery ?? '30d') as Rango;
     if (!Object.hasOwn(RANGOS, rango)) {
       res.status(400).json({ error: 'Rango no válido' });
