@@ -255,15 +255,43 @@ describe('PUT /api/admin/reglas-correo/:id', () => {
   });
 
   it('rechaza dejar en modo enlace una regla sin selector', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [reglaExistente({ enlace_selector: null })] });
+    mockQuery.mockResolvedValueOnce({ rows: [reglaExistente()] });
 
     const res = await request(app())
       .put('/api/admin/reglas-correo/1')
       .set('Authorization', `Bearer ${tokenAdmin}`)
-      .send({ activa: true });
+      .send({ enlaceSelector: null });
 
     expect(res.status).toBe(400);
     expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechaza cambiar el modo a enlace sin selector', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [reglaExistente({ modo: 'adjunto', enlace_selector: null })] });
+
+    const res = await request(app())
+      .put('/api/admin/reglas-correo/1')
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({ modo: 'enlace' });
+
+    expect(res.status).toBe(400);
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('permite desactivar una regla sembrada en modo enlace sin selector', async () => {
+    // Fila con la forma que dejó la migración 015: modo enlace y selector NULL.
+    mockQuery
+      .mockResolvedValueOnce({ rows: [reglaExistente({ enlace_selector: null })] })
+      .mockResolvedValueOnce({ rows: [reglaExistente({ enlace_selector: null, activa: false })] });
+
+    const res = await request(app())
+      .put('/api/admin/reglas-correo/1')
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({ activa: false });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ activa: false });
+    expect(String(mockQuery.mock.calls[1][0])).toContain('UPDATE reglas_correo');
   });
 
   it('rechaza un parser inexistente', async () => {

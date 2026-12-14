@@ -92,14 +92,15 @@ INSERT INTO lineas_suministro (tipo, referencia, nombre, carpeta_drive, color) V
 ON CONFLICT (tipo, referencia) DO NOTHING;
 
 INSERT INTO reglas_correo
-  (nombre, activa, tipo, proveedor, remitente, asunto, modo, adjunto_patron, parser, prioridad)
+  (nombre, activa, tipo, proveedor, remitente, asunto, modo, adjunto_patron,
+   enlace_selector, parser, prioridad)
 VALUES
   ('Eléctrica Iberdrola', TRUE, 'electricidad', 'iberdrola', 'iberdrola', 'factura',
-   'adjunto', '\.pdf$', 'iberdrola-electricidad', 10),
+   'adjunto', '\.pdf$', NULL, 'iberdrola-electricidad', 10),
   ('Internet Excom', TRUE, 'internet', 'excom', 'excom', 'factura',
-   'enlace', NULL, 'excom-internet', 20),
+   'enlace', NULL, 'a[title="Ver Factura"]', 'excom-internet', 20),
   ('Agua Canal', FALSE, 'agua', 'canal', 'canal', 'Notificación factura electrónica',
-   'adjunto', '\.pdf$', 'canal-agua', 30)
+   'adjunto', '\.pdf$', NULL, 'canal-agua', 30)
 ON CONFLICT (nombre) DO NOTHING;
 
 DO $$

@@ -92,7 +92,7 @@ function textoOpcional(valor: unknown): string | null {
 
 function validarRegla(
   entrada: Record<string, unknown>,
-  opciones: { validarParser?: boolean } = {}
+  opciones: { validarParser?: boolean; validarEnlaceSelector?: boolean } = {}
 ): { valores: ValoresRegla } | { error: string } {
   const nombre = textoOpcional(entrada.nombre);
   if (!nombre) return { error: 'El nombre es obligatorio' };
@@ -140,7 +140,10 @@ function validarRegla(
   }
 
   const enlaceSelector = textoOpcional(entrada.enlace_selector);
-  if (modo === 'enlace' && enlaceSelector === null) {
+  // Igual que con `parser`: en una edición parcial solo se valida si el cuerpo
+  // toca el selector o el modo. Una regla sembrada sin selector (o una regla
+  // antigua) debe poder desactivarse sin reescribir el resto.
+  if (opciones.validarEnlaceSelector !== false && modo === 'enlace' && enlaceSelector === null) {
     return { error: 'El selector de enlace es obligatorio en modo enlace' };
   }
 
@@ -296,6 +299,9 @@ router.put(
 
       const validacion = validarRegla(entrada, {
         validarParser: leer(body, 'parser') !== undefined,
+        validarEnlaceSelector:
+          leer(body, 'enlace_selector', 'enlaceSelector') !== undefined ||
+          leer(body, 'modo') !== undefined,
       });
       if ('error' in validacion) {
         res.status(400).json({ error: validacion.error });

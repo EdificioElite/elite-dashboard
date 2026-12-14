@@ -878,7 +878,7 @@ export default function AdminReglasCorreoPage() {
                     value={formulario.carpeta_imap}
                     onChange={(e) => setFormulario({ ...formulario, carpeta_imap: e.target.value })}
                     className="input-card font-mono text-xs"
-                    placeholder="INBOX"
+                    placeholder="Vacío = carpeta por defecto"
                   />
                 </Campo>
                 <Campo id="regla-parser" etiqueta="Parser">
