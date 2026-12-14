@@ -1,4 +1,5 @@
 import type { ContextoFactura, DatosFactura, ParserFactura } from '../tipos';
+import { isoDMY, numeroES } from './formato';
 import { extraerTextoPDF } from './texto';
 
 const RE_PERIODO =
@@ -6,17 +7,6 @@ const RE_PERIODO =
 // Tolera texto entre "importe total" y los dos puntos ("Importe total factura:"),
 // pero exige el símbolo `€` para no confundirlo con bases imponibles o IVA.
 const RE_IMPORTE = /importe\s+total(?:\s+[^\s:]+){0,3}\s*:\s*([\d.]+,\d{2})\s*€/i;
-
-/** Convierte `DD/MM/YYYY` a ISO (`YYYY-MM-DD`). */
-function iso(dmy: string): string {
-  const [d, m, y] = dmy.split('/');
-  return `${y}-${m}-${d}`;
-}
-
-/** Convierte un importe en formato español (`1.234,56`) a número (`1234.56`). */
-function numero(es: string): number {
-  return Number(es.replace(/\./g, '').replace(',', '.'));
-}
 
 /**
  * Parser determinista de las facturas de internet de Excom: busca el periodo
@@ -30,10 +20,10 @@ export function parseTextoExcom(texto: string, _ctx: ContextoFactura): DatosFact
   return {
     numeroFactura: null,
     referencia: null,
-    periodoInicio: periodo ? iso(periodo[1]) : null,
-    periodoFin: periodo ? iso(periodo[2]) : null,
+    periodoInicio: periodo ? isoDMY(periodo[1]) : null,
+    periodoFin: periodo ? isoDMY(periodo[2]) : null,
     fechaEmision: null,
-    importe: importe ? numero(importe[1]) : null,
+    importe: importe ? numeroES(importe[1]) : null,
     consumo: null,
     unidadConsumo: null,
     datos: {},
