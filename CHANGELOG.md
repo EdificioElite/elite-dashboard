@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.33.1...v1.34.0) (2026-12-14)
+
+
+### Features
+
+* **web:** filtra las facturas eléctricas por línea ([#290](https://github.com/EdificioElite/elite-dashboard/issues/290)) ([e1046d7](https://github.com/EdificioElite/elite-dashboard/commit/e1046d7b33ed55cb4bd424662106f102833b330e))
+
 ## [1.33.1](https://github.com/EdificioElite/elite-dashboard/compare/v1.33.0...v1.33.1) (2026-12-14)
 
 
