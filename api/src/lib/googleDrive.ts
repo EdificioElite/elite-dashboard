@@ -166,6 +166,41 @@ export async function uploadFacturaPDF(
   return uploadPDFToFolder(buffer, nombre, carpetaId);
 }
 
+export interface ArchivoDrive {
+  id: string;
+  nombre: string;
+}
+
+/**
+ * Lista los PDFs de una carpeta de Drive, paginando. No descarga su contenido.
+ * Se usa para importar el histórico de Internet que archivó n8n.
+ */
+export async function listarArchivosEnCarpeta(
+  folderId: string,
+): Promise<ArchivoDrive[]> {
+  const drive = getDrive();
+  const archivos: ArchivoDrive[] = [];
+  let pageToken: string | undefined;
+
+  do {
+    const response = await drive.files.list({
+      q: `'${escapeDriveQueryValue(folderId)}' in parents and mimeType='application/pdf' and trashed=false`,
+      fields: 'nextPageToken, files(id,name)',
+      pageSize: 1000,
+      pageToken,
+    });
+
+    for (const archivo of response.data.files ?? []) {
+      if (archivo.id && archivo.name) {
+        archivos.push({ id: archivo.id, nombre: archivo.name });
+      }
+    }
+    pageToken = response.data.nextPageToken ?? undefined;
+  } while (pageToken);
+
+  return archivos;
+}
+
 /** Descarga un archivo de Drive como `Buffer` (para reprocesar facturas). */
 export async function descargarArchivo(fileId: string): Promise<Buffer> {
   const drive = getDrive();
