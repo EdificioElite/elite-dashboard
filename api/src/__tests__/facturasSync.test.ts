@@ -76,30 +76,60 @@ describe('enviarContadoresFacturas', () => {
 });
 
 describe('ejecutarFacturasSync', () => {
-  it('ingesta y después envía las métricas', async () => {
+  it('ingesta, repara consumos y después envía las métricas', async () => {
     const orden: string[] = [];
     const ingestar = vi.fn(async () => {
       orden.push('ingestar');
       return RESULTADO;
     });
+    const repararConsumos = vi.fn(async () => {
+      orden.push('reparar');
+      return { pendientes: 1, reparadas: 1, revisadas: 0, errores: 0 };
+    });
     const enviarMetricas = vi.fn(async () => {
       orden.push('enviar');
     });
 
-    await ejecutarFacturasSync({ ingestar, enviarMetricas });
+    await ejecutarFacturasSync({ ingestar, repararConsumos, enviarMetricas });
 
-    expect(orden).toEqual(['ingestar', 'enviar']);
+    expect(orden).toEqual(['ingestar', 'reparar', 'enviar']);
     expect(ingestar).toHaveBeenCalledTimes(1);
+    expect(repararConsumos).toHaveBeenCalledTimes(1);
     expect(enviarMetricas).toHaveBeenCalledTimes(1);
   });
 
-  it('propaga el error de ingesta sin enviar métricas', async () => {
-    const ingestar = vi.fn(async () => {
-      throw new Error('IMAP caído');
+  it('si falla la reparación, la tarea sigue y envía métricas', async () => {
+    const repararConsumos = vi.fn(async () => {
+      throw new Error('Drive caído');
     });
     const enviarMetricas = vi.fn(async () => undefined);
 
-    await expect(ejecutarFacturasSync({ ingestar, enviarMetricas })).rejects.toThrow('IMAP caído');
+    await expect(
+      ejecutarFacturasSync({
+        ingestar: async () => RESULTADO,
+        repararConsumos,
+        enviarMetricas,
+      }),
+    ).resolves.toBeUndefined();
+    expect(enviarMetricas).toHaveBeenCalledTimes(1);
+  });
+
+  it('propaga el error de ingesta sin reparar ni enviar métricas', async () => {
+    const ingestar = vi.fn(async () => {
+      throw new Error('IMAP caído');
+    });
+    const repararConsumos = vi.fn(async () => ({
+      pendientes: 0,
+      reparadas: 0,
+      revisadas: 0,
+      errores: 0,
+    }));
+    const enviarMetricas = vi.fn(async () => undefined);
+
+    await expect(
+      ejecutarFacturasSync({ ingestar, repararConsumos, enviarMetricas }),
+    ).rejects.toThrow('IMAP caído');
+    expect(repararConsumos).not.toHaveBeenCalled();
     expect(enviarMetricas).not.toHaveBeenCalled();
   });
 });

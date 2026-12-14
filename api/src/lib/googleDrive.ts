@@ -166,6 +166,22 @@ export async function uploadFacturaPDF(
   return uploadPDFToFolder(buffer, nombre, carpetaId);
 }
 
+/** Descarga un archivo de Drive como `Buffer` (para reprocesar facturas). */
+export async function descargarArchivo(fileId: string): Promise<Buffer> {
+  const drive = getDrive();
+  const response = await drive.files.get(
+    { fileId, alt: 'media' },
+    { responseType: 'arraybuffer' },
+  );
+  const data = response.data;
+  if (Buffer.isBuffer(data)) return data;
+  if (data instanceof ArrayBuffer) return Buffer.from(data);
+  if (ArrayBuffer.isView(data)) {
+    return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  }
+  throw new Error('Google Drive no devolvio el archivo');
+}
+
 export async function getPDFStream(fileId: string): Promise<Readable> {
   const drive = getDrive();
   const response = await drive.files.get(

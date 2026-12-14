@@ -146,6 +146,64 @@ export async function obtenerDriveFileId(clave: string): Promise<string | null> 
   return typeof fileId === 'string' && fileId !== '' ? fileId : null;
 }
 
+export interface FacturaSinConsumo {
+  id: string;
+  proveedor: string;
+  driveFileId: string;
+  datos: Record<string, unknown>;
+}
+
+/**
+ * Facturas eléctricas con consumo pendiente de leer y PDF ya archivado.
+ * `datos.consumoRevisado` evita reintentar cada hora las que no tienen consumo
+ * (por ejemplo, suministros sin energía facturada).
+ */
+export async function cargarFacturasSinConsumo(
+  limite: number,
+): Promise<FacturaSinConsumo[]> {
+  const { rows } = await query(
+    `SELECT id, proveedor, drive_file_id, datos
+       FROM facturas_suministro
+      WHERE tipo = 'electricidad'
+        AND consumo IS NULL
+        AND drive_file_id IS NOT NULL
+        AND COALESCE((datos->>'consumoRevisado')::boolean, FALSE) = FALSE
+      ORDER BY periodo_inicio NULLS LAST, id
+      LIMIT $1`,
+    [limite],
+  );
+
+  return (rows as Array<{
+    id: string;
+    proveedor: string;
+    drive_file_id: string;
+    datos: Record<string, unknown> | null;
+  }>).map((fila) => ({
+    id: fila.id,
+    proveedor: fila.proveedor,
+    driveFileId: fila.drive_file_id,
+    datos: fila.datos ?? {},
+  }));
+}
+
+/** Actualiza solo el consumo y marca la factura como revisada. */
+export async function actualizarConsumoFactura(
+  id: string,
+  consumo: number | null,
+  unidad: UnidadConsumo | null,
+  datos: Record<string, unknown>,
+): Promise<void> {
+  await query(
+    `UPDATE facturas_suministro
+        SET consumo = $2,
+            unidad_consumo = $3,
+            datos = $4::jsonb,
+            updated_at = NOW()
+      WHERE id = $1`,
+    [id, consumo, unidad, JSON.stringify(datos)],
+  );
+}
+
 export async function upsertFactura(fila: FilaFactura): Promise<void> {
   await query(
     `INSERT INTO facturas_suministro
