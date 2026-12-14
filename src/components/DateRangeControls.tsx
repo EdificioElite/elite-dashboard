@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useId, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import type { ReactNode } from 'react';
 import type { Preset } from '../lib/dates';
 import SegmentedControl from './SegmentedControl';
 
@@ -9,6 +10,10 @@ interface DateRangeControlsProps {
   hastaInput: string;
   onPresetChange: (preset: Preset) => void;
   onCustomApply: (desde: string, hasta: string) => void;
+  /** Añade el preset `Todo` (histórico completo). */
+  incluirTodo?: boolean;
+  /** Contenido extra dentro de la misma barra (filtro de línea). */
+  lineFilter?: ReactNode;
 }
 
 const PRESET_OPTIONS: { key: Preset; label: string }[] = [
@@ -19,7 +24,12 @@ const PRESET_OPTIONS: { key: Preset; label: string }[] = [
   { key: '1a', label: '1 año' },
 ];
 
-function formatRangeLabel(desdeInput: string, hastaInput: string): string {
+function formatRangeLabel(
+  desdeInput: string,
+  hastaInput: string,
+  preset: Preset | null,
+): string {
+  if (preset === 'all') return 'Todo el histórico';
   if (!desdeInput || !hastaInput) return 'Personalizado';
   const d = new Date(desdeInput);
   const h = new Date(hastaInput);
@@ -39,7 +49,12 @@ export default function DateRangeControls({
   hastaInput,
   onPresetChange,
   onCustomApply,
+  incluirTodo = false,
+  lineFilter,
 }: DateRangeControlsProps) {
+  const opciones = incluirTodo
+    ? [...PRESET_OPTIONS, { key: 'all' as const, label: 'Todo' }]
+    : PRESET_OPTIONS;
   const [open, setOpen] = useState(false);
   const [localDesde, setLocalDesde] = useState('');
   const [localHasta, setLocalHasta] = useState('');
@@ -115,7 +130,7 @@ export default function DateRangeControls({
     <div className="glass p-[14px] flex items-center gap-3 flex-wrap">
       <span className="eyebrow shrink-0">Periodo</span>
       <SegmentedControl
-        options={PRESET_OPTIONS}
+        options={opciones}
         value={preset}
         onChange={handlePresetChange}
       />
@@ -133,7 +148,7 @@ export default function DateRangeControls({
             <line x1="8" y1="2" x2="8" y2="6" />
             <line x1="3" y1="10" x2="21" y2="10" />
           </svg>
-          <span>{formatRangeLabel(desdeInput, hastaInput)}</span>
+          <span>{formatRangeLabel(desdeInput, hastaInput, preset)}</span>
         </button>
         {open && createPortal(
           <div ref={popoverRef} className="glass rounded-md p-4 min-w-[280px]" style={{ position: 'fixed', top: popoverStyle.top, left: popoverStyle.left, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box', boxShadow: '0 4px 24px rgba(30,20,10,0.12), 0 1px 0 rgba(255,255,255,0.4) inset', zIndex: 9999 }}>
@@ -168,6 +183,12 @@ export default function DateRangeControls({
           document.body
         )}
       </div>
+      {lineFilter && (
+        <>
+          <div className="w-px h-5 bg-cocoa/6 shrink-0" />
+          <div className="ml-auto">{lineFilter}</div>
+        </>
+      )}
     </div>
   );
 }
