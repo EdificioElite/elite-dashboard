@@ -104,22 +104,19 @@ describe('DateRangeControls', () => {
     expect(left).toBeLessThanOrEqual(1024 - 310 - 16);
   });
 
-  it('añade Todo y el filtro de línea cuando se piden', () => {
+  it('permite restringir los presets y añadir el filtro de línea', () => {
     render(
       <DateRangeControls
         {...defaultProps}
-        incluirTodo
+        presets={['7d', '30d', '3m', '1a']}
         lineFilter={<span>Filtro de línea</span>}
       />,
     );
-    expect(screen.getAllByRole('tab')).toHaveLength(6);
-    expect(screen.getByRole('tab', { name: 'Todo' })).toBeInTheDocument();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(4);
+    expect(tabs[0]).toHaveTextContent('7 dias');
+    expect(screen.queryByRole('tab', { name: '24h' })).not.toBeInTheDocument();
     expect(screen.getByText('Filtro de línea')).toBeInTheDocument();
-  });
-
-  it('muestra Todo el histórico cuando el preset es all', () => {
-    render(<DateRangeControls {...defaultProps} preset="all" incluirTodo />);
-    expect(screen.getByRole('button', { name: /Todo el histórico/ })).toBeInTheDocument();
   });
 
   it('clamps popover to left margin on narrow screens', () => {

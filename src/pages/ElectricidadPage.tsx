@@ -111,21 +111,17 @@ export default function ElectricidadPage() {
   const cargarSeries = useCallback(() => {
     const desde = desdeInput.slice(0, 10);
     const hasta = hastaInput.slice(0, 10);
-    if (preset !== 'all' && (!desde || !hasta)) return;
+    if (!desde || !hasta) return;
 
-    const url =
-      preset === 'all'
-        ? '/electricidad/series?rango=all'
-        : `/electricidad/series?desde=${desde}&hasta=${hasta}`;
     const peticion = ++peticionSerie.current;
-    apiFetch<Series>(url)
+    apiFetch<Series>(`/electricidad/series?desde=${desde}&hasta=${hasta}`)
       .then((datos) => {
         if (peticion === peticionSerie.current) setSeries(datos);
       })
       .catch(() => {
         if (peticion === peticionSerie.current) setError(true);
       });
-  }, [desdeInput, hastaInput, preset]);
+  }, [desdeInput, hastaInput]);
 
   const handlePresetChange = (nuevo: Preset) => {
     setPreset(nuevo);
@@ -205,7 +201,7 @@ export default function ElectricidadPage() {
           hastaInput={hastaInput}
           onPresetChange={handlePresetChange}
           onCustomApply={handleCustomApply}
-          incluirTodo
+          presets={['7d', '30d', '3m', '1a']}
           lineFilter={
             lineasFiltro.length > 0 ? (
               <LineFilterControls
