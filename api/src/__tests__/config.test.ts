@@ -114,3 +114,72 @@ describe('validateConfig', () => {
     expect(() => validateConfig()).toThrow(/DATADIS_USER/);
   });
 });
+
+describe('config IMAP', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubEnv('IMAP_HOST', undefined);
+    vi.stubEnv('IMAP_PORT', undefined);
+    vi.stubEnv('IMAP_SECURE', undefined);
+    vi.stubEnv('IMAP_USER', undefined);
+    vi.stubEnv('IMAP_PASS', undefined);
+    vi.stubEnv('IMAP_FOLDER', undefined);
+    vi.stubEnv('SMTP_USER', undefined);
+    vi.stubEnv('SMTP_PASS', undefined);
+    vi.stubEnv('FACTURAS_LOOKBACK_DAYS', undefined);
+    vi.stubEnv('FACTURAS_MAX_PDF_MB', undefined);
+    vi.stubEnv('FACTURAS_PARSER_FALLBACK', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('usa Gmail y la carpeta auto por defecto', async () => {
+    const { config } = await import('../config');
+    expect(config.imapHost).toBe('imap.gmail.com');
+    expect(config.imapPort).toBe(993);
+    expect(config.imapSecure).toBe(true);
+    expect(config.imapFolder).toBe('auto');
+    expect(config.facturasLookbackDays).toBe(1300);
+    expect(config.facturasMaxPdfMb).toBe(15);
+    expect(config.facturasParserFallback).toBe('none');
+  });
+
+  it('hereda usuario y contraseña del SMTP si no hay IMAP_*', async () => {
+    vi.stubEnv('SMTP_USER', 'comunidad@example.com');
+    vi.stubEnv('SMTP_PASS', 'app-password');
+    const { config } = await import('../config');
+    expect(config.imapUser).toBe('comunidad@example.com');
+    expect(config.imapPass).toBe('app-password');
+  });
+
+  it('prioriza IMAP_USER e IMAP_PASS sobre el SMTP', async () => {
+    vi.stubEnv('SMTP_USER', 'smtp@example.com');
+    vi.stubEnv('SMTP_PASS', 'smtp-pass');
+    vi.stubEnv('IMAP_USER', 'imap@example.com');
+    vi.stubEnv('IMAP_PASS', 'imap-pass');
+    const { config } = await import('../config');
+    expect(config.imapUser).toBe('imap@example.com');
+    expect(config.imapPass).toBe('imap-pass');
+  });
+
+  it('respeta los overrides de IMAP y facturas', async () => {
+    vi.stubEnv('IMAP_HOST', 'imap.example.com');
+    vi.stubEnv('IMAP_PORT', '1993');
+    vi.stubEnv('IMAP_SECURE', 'false');
+    vi.stubEnv('IMAP_FOLDER', 'Facturas');
+    vi.stubEnv('FACTURAS_LOOKBACK_DAYS', '30');
+    vi.stubEnv('FACTURAS_MAX_PDF_MB', '5');
+    vi.stubEnv('FACTURAS_PARSER_FALLBACK', 'iberdrola');
+    const { config } = await import('../config');
+    expect(config.imapHost).toBe('imap.example.com');
+    expect(config.imapPort).toBe(1993);
+    expect(config.imapSecure).toBe(false);
+    expect(config.imapFolder).toBe('Facturas');
+    expect(config.facturasLookbackDays).toBe(30);
+    expect(config.facturasMaxPdfMb).toBe(5);
+    expect(config.facturasParserFallback).toBe('iberdrola');
+  });
+});

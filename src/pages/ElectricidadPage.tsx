@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api/client';
 import ElectricidadChart, { SerieLinea } from '../components/ElectricidadChart';
 import DateRangeControls from '../components/DateRangeControls';
+import FacturasElectricidadSection from '../components/FacturasElectricidadSection';
+import type { FacturaSuministro } from '../components/FacturasSuministroTable';
+import type { ResumenMes } from '../components/FacturasSuministroChart';
 import { applyPreset, Preset, toDatetimeLocal } from '../lib/dates';
 
 interface ResumenLinea {
@@ -31,6 +34,8 @@ interface Series {
 }
 
 const FORMATO_KWH = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1 });
+
+const TIPO_FACTURAS = 'electricidad';
 
 function formatKwh(valor: number | null): string {
   if (valor === null || Number.isNaN(valor)) return '—';
@@ -71,6 +76,12 @@ export default function ElectricidadPage() {
   const [error, setError] = useState(false);
   const peticionSerie = useRef(0);
 
+  // Facturas de suministros (bloque propio, independiente de Datadis).
+  const [facturas, setFacturas] = useState<FacturaSuministro[]>([]);
+  const [facturasResumen, setFacturasResumen] = useState<ResumenMes[]>([]);
+  const [facturasCargando, setFacturasCargando] = useState(true);
+  const [facturasError, setFacturasError] = useState(false);
+
   const cargarResumen = useCallback(() => {
     setError(false);
     setCargando(true);
@@ -78,6 +89,21 @@ export default function ElectricidadPage() {
       .then(setResumen)
       .catch(() => setError(true))
       .finally(() => setCargando(false));
+  }, []);
+
+  const cargarFacturas = useCallback(() => {
+    setFacturasError(false);
+    setFacturasCargando(true);
+    Promise.all([
+      apiFetch<FacturaSuministro[]>(`/facturas-suministros?tipo=${TIPO_FACTURAS}`),
+      apiFetch<ResumenMes[]>(`/facturas-suministros/resumen?tipo=${TIPO_FACTURAS}`),
+    ])
+      .then(([lista, mensual]) => {
+        setFacturas(Array.isArray(lista) ? lista : []);
+        setFacturasResumen(Array.isArray(mensual) ? mensual : []);
+      })
+      .catch(() => setFacturasError(true))
+      .finally(() => setFacturasCargando(false));
   }, []);
 
   const cargarSeries = useCallback(() => {
@@ -113,12 +139,17 @@ export default function ElectricidadPage() {
   }, [cargarResumen]);
 
   useEffect(() => {
+    cargarFacturas();
+  }, [cargarFacturas]);
+
+  useEffect(() => {
     cargarSeries();
   }, [cargarSeries]);
 
   const reintentar = () => {
     cargarResumen();
     cargarSeries();
+    cargarFacturas();
   };
 
   if (error) {
@@ -148,82 +179,87 @@ export default function ElectricidadPage() {
     );
   }
 
-  if (!resumen.ultimoDato) {
-    return (
-      <div className="page-in">
-        <main className="max-w-[1180px] mx-auto px-6 flex flex-col gap-[22px] pb-10">
-          <Cabecera />
-          <p className="text-sm text-cocoa/60">Todavía no hay datos de consumo eléctrico.</p>
-        </main>
-      </div>
-    );
-  }
+  const sinDatosDatadis = !resumen.ultimoDato;
 
   return (
     <div className="page-in">
       <main className="max-w-[1180px] mx-auto px-6 flex flex-col gap-[22px] pb-10">
         <Cabecera />
 
-        <p className="text-xs text-cocoa/50">
-          Datos de Datadis. Último dato: {fechaCompleta(resumen.ultimoDato)}. Se actualiza cada
-          día a las 06:00; Datadis publica con 1–2 días de retraso.
-        </p>
+        {sinDatosDatadis ? (
+          <p className="text-sm text-cocoa/60">Todavía no hay datos de consumo eléctrico.</p>
+        ) : (
+          <>
+            <p className="text-xs text-cocoa/50">
+              Datos de Datadis. Último dato: {fechaCompleta(resumen.ultimoDato)}. Se actualiza cada
+              día a las 06:00; Datadis publica con 1–2 días de retraso.
+            </p>
 
-        <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-          {resumen.lineas.map((linea) => (
-            <article key={linea.cups} className="glass p-5">
-              <div className="flex items-center gap-2">
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ background: linea.color }}
-                  aria-hidden="true"
-                />
-                <h2 className="text-sm font-medium text-cocoa">{linea.nombre}</h2>
-                {linea.metodo === 'Estimada' && (
-                  <span
-                    className="ml-auto inline-flex items-center rounded-full bg-accent-soft/30 px-2 py-0.5 text-[10px] font-semibold text-accent-dark"
-                    title={`${linea.horasEstimadas} horas estimadas`}
-                  >
-                    Estimada
-                  </span>
-                )}
-              </div>
+            <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+              {resumen.lineas.map((linea) => (
+                <article key={linea.cups} className="glass p-5">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ background: linea.color }}
+                      aria-hidden="true"
+                    />
+                    <h2 className="text-sm font-medium text-cocoa">{linea.nombre}</h2>
+                    {linea.metodo === 'Estimada' && (
+                      <span
+                        className="ml-auto inline-flex items-center rounded-full bg-accent-soft/30 px-2 py-0.5 text-[10px] font-semibold text-accent-dark"
+                        title={`${linea.horasEstimadas} horas estimadas`}
+                      >
+                        Estimada
+                      </span>
+                    )}
+                  </div>
 
-              <p className="mt-4 font-display text-[28px] text-cocoa" style={{ letterSpacing: '-0.02em' }}>
-                {formatKwh(linea.kwhMes)}
-              </p>
-              <p className="text-[11px] uppercase tracking-wider text-cocoa/40">Este mes</p>
+                  <p className="mt-4 font-display text-[28px] text-cocoa" style={{ letterSpacing: '-0.02em' }}>
+                    {formatKwh(linea.kwhMes)}
+                  </p>
+                  <p className="text-[11px] uppercase tracking-wider text-cocoa/40">Este mes</p>
 
-              <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <dt className="text-[10px] uppercase tracking-wider text-cocoa/40">Último día</dt>
-                  <dd className="mt-0.5 text-cocoa/80">{formatKwh(linea.kwhUltimoDia)}</dd>
-                  <dd className="text-[10px] text-cocoa/40">{fechaCorta(linea.ultimoDia)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] uppercase tracking-wider text-cocoa/40">Día anterior</dt>
-                  <dd className="mt-0.5 text-cocoa/80">{formatKwh(linea.kwhDiaAnterior)}</dd>
-                </div>
-              </dl>
-            </article>
-          ))}
-        </section>
+                  <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <dt className="text-[10px] uppercase tracking-wider text-cocoa/40">Último día</dt>
+                      <dd className="mt-0.5 text-cocoa/80">{formatKwh(linea.kwhUltimoDia)}</dd>
+                      <dd className="text-[10px] text-cocoa/40">{fechaCorta(linea.ultimoDia)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] uppercase tracking-wider text-cocoa/40">Día anterior</dt>
+                      <dd className="mt-0.5 text-cocoa/80">{formatKwh(linea.kwhDiaAnterior)}</dd>
+                    </div>
+                  </dl>
+                </article>
+              ))}
+            </section>
 
-        <DateRangeControls
-          preset={preset}
-          desdeInput={desdeInput}
-          hastaInput={hastaInput}
-          onPresetChange={handlePresetChange}
-          onCustomApply={handleCustomApply}
-        />
+            <DateRangeControls
+              preset={preset}
+              desdeInput={desdeInput}
+              hastaInput={hastaInput}
+              onPresetChange={handlePresetChange}
+              onCustomApply={handleCustomApply}
+            />
 
-        {series && (
-          <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {series.lineas.map((linea) => (
-              <ElectricidadChart key={linea.cups} linea={linea} agregacion={series.agregacion} />
-            ))}
-          </section>
+            {series && (
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {series.lineas.map((linea) => (
+                  <ElectricidadChart key={linea.cups} linea={linea} agregacion={series.agregacion} />
+                ))}
+              </section>
+            )}
+          </>
         )}
+
+        <FacturasElectricidadSection
+          facturas={facturas}
+          resumen={facturasResumen}
+          cargando={facturasCargando}
+          error={facturasError}
+          onReintentar={cargarFacturas}
+        />
       </main>
     </div>
   );

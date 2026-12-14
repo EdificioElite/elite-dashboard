@@ -62,9 +62,12 @@ consumos sin esperar a retirar n8n.
   Gmail: la app OAuth solo tiene Drive y la verificación de Google ya está
   cerrada. Mismas credenciales que el SMTP (`SMTP_USER` / `SMTP_PASS`), o
   variables `IMAP_*` propias.
-- **IMAP:** `imap.gmail.com:993` con TLS. La carpeta útil es
-  `[Gmail]/All Mail` (special-use `\All`), porque las facturas pueden estar
-  etiquetadas y fuera de la bandeja de entrada.
+- **IMAP:** `imap.gmail.com:993` con TLS. La carpeta útil es la de
+  special-use `\All` (All Mail), porque las facturas pueden estar etiquetadas y
+  fuera de la bandeja de entrada. Su nombre depende del idioma del buzón
+  (`[Gmail]/All Mail`, `[Gmail]/Todos`, `[Google Mail]/All Mail`...), así que
+  con `IMAP_FOLDER=auto` se descubre con `LIST` y se cae a `INBOX` si el
+  servidor no expone el flag.
 - **Solo lectura:** nunca se marcan como leídas, se mueven ni se etiquetan.
 - **Drive:** OAuth de usuario con refresh token, igual que las juntas. El
   refresh token actual sirve; no hace falta reconsentir.
@@ -371,7 +374,7 @@ Los patrones exactos se ajustan con correos reales antes de activar la regla.
 | `IMAP_SECURE` | `true` | TLS |
 | `IMAP_USER` | `SMTP_USER` | Cuenta |
 | `IMAP_PASS` | `SMTP_PASS` | Contraseña de aplicación |
-| `IMAP_FOLDER` | `[Gmail]/All Mail` | Carpeta por defecto |
+| `IMAP_FOLDER` | `auto` | `auto` descubre la carpeta `\All` (cae a `INBOX`); una ruta explícita también vale |
 | `FACTURAS_LOOKBACK_DAYS` | `90` | Primera pasada |
 | `FACTURAS_MAX_PDF_MB` | `15` | Límite por PDF |
 
@@ -479,7 +482,8 @@ Registro: `iberdrola-electricidad`, `excom-internet`, `canal-agua`.
 
 ### 12.2 Deterministas
 
-- Texto con `pdf-parse`.
+- Texto con `pdf-parse` **v1.1.1** (PDF.js en JavaScript puro). La v2 arrastra
+  `@napi-rs/canvas`, cuyo binario nativo tumbaba el proceso en el host (SIGILL).
 - Normalización de espacios y saltos.
 - Fechas `DD/MM/YYYY` → ISO; importes `1.234,56` → `1234.56`.
 - Campos críticos: `importe`, `periodo_inicio`, `periodo_fin`, `numero_factura`.
@@ -500,16 +504,27 @@ entrega.
 ### 12.3 Gemini (respaldo, opcional)
 
 - Desactivado por defecto (`FACTURAS_PARSER_FALLBACK=none`).
-- Si se activa (`gemini`), solo se envía el PDF cuando el determinista falla,
-  con `GEMINI_API_KEY` propia del dashboard.
+- Si se activa (`gemini`) y hay `GEMINI_API_KEY` propia del dashboard, solo se
+  envía el PDF como **último recurso**, después del parser determinista y del
+  OCR local, cuando el resultado tiene confianza `baja` o le falta importe o
+  periodo. Si Gemini devuelve datos se usan con confianza `media` (la factura
+  queda en `revisar`).
+- Modelo por defecto `gemini-flash-lite-latest`, timeout de 60 s; cualquier
+  error devuelve `null` y se conserva el resultado del parser.
 - No se usa la credencial de n8n.
+- La ingesta de facturas se ejecuta en un **proceso hijo**, fuera de la API: el
+  parser de PDF nunca se carga en el proceso de Express.
 - La política de privacidad ya contempla el parseo local; si se activa Gemini,
   se actualiza con la base jurídica y el proveedor.
 
-### 12.4 PDFs sin texto
+### 12.4 PDFs sin texto (OCR local)
 
-Si `pdf-parse` devuelve menos de ~40 caracteres, el PDF es un escaneo. Se
-guarda, se marca `revisar` y se avisa. No se hace OCR en la primera versión.
+Si `pdf-parse` devuelve poco texto (< 2500 caracteres) o no contiene etiquetas
+de factura (`importe`, `total`, `periodo`, `factura`), se intenta OCR local de
+la primera página con `pdftoppm` (200 dpi) y `tesseract -l spa`. La imagen de la
+API incluye `poppler-utils`, `tesseract-ocr` y `tesseract-ocr-data-spa`. Si el
+OCR falla o no hay texto, se conserva el de `pdf-parse`. Las facturas leídas por
+OCR quedan con confianza `media` (en `revisar`) aunque tengan periodo e importe.
 
 ## 13. Pipeline y planificador
 
@@ -519,16 +534,22 @@ guarda, se marca `revisar` y se avisa. No se hace OCR en la primera versión.
 planificador.registrarTarea({
   nombre: 'facturas-email',
   expresion: '5 * * * *',   // cada hora al minuto 5
-  handler: () => ingestarFacturas(),
+  handler: ejecutarFacturasEnHijo,   // proceso hijo: dist/scripts/facturasSync.js
 });
 ```
+
+La ingesta corre en un proceso hijo (`api/src/scripts/facturasSync.ts`) con
+stdout/stderr heredados. La API nunca importa `ingesta` ni `pdf-parse`: un fallo
+nativo del parser (segfault, SIGILL) o un cuelgue solo mata al hijo, y el padre
+lo registra como error de la tarea. Timeout de 15 minutos con `SIGKILL`.
 
 `registrarTareas` se refactoriza para que cada tarea tenga su propia guarda:
 hoy un `return` temprano por Datadis impediría registrar la de correo.
 
 Se registra si `SCHEDULER_ENABLED` y hay credenciales IMAP (o SMTP como
-fallback). Aparece en `/admin/estado` con su cron, última ejecución, duración,
-resultado y botón **Ejecutar**.
+fallback). Por defecto está activa; `FACTURAS_EMAIL_ENABLED=false` la pausa.
+Aparece en `/admin/estado` con su cron, última ejecución, duración, resultado y
+botón **Ejecutar**.
 
 ### 13.2 Pasos
 

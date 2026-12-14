@@ -6,6 +6,16 @@ export function fmtMoney(value: number | null | undefined): string {
   }) + ' €';
 }
 
+/**
+ * Convierte un valor numérico que llega como string desde Postgres (NUMERIC)
+ * y devuelve `null` en lugar de `NaN` cuando no es un número.
+ */
+export function aNumero(valor: number | string | null | undefined): number | null {
+  if (valor === null || valor === undefined || valor === '') return null;
+  const n = Number(valor);
+  return Number.isNaN(n) ? null : n;
+}
+
 export function fmtKwh(value: number, fraction?: number): string {
   const d = fraction ?? (value >= 10 ? 0 : fraction ?? 2);
   return value.toFixed(d) + ' kWh';

@@ -34,13 +34,25 @@ vi.mock('../config', () => ({
 }));
 
 import { google } from 'googleapis';
-import { uploadPDF, getPDFStream, deleteFile, renameFile, ensureJuntasFolder } from '../lib/googleDrive';
+import {
+  uploadPDF,
+  getPDFStream,
+  deleteFile,
+  renameFile,
+  ensureJuntasFolder,
+  ensureFolderPath,
+  uploadFacturaPDF,
+  existeArchivoEnCarpeta,
+} from '../lib/googleDrive';
 
 const mockDrive = { files: mockFiles };
 
 describe('googleDrive', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // `clearAllMocks` no vacía la cola de `mockResolvedValueOnce`; sin esto,
+    // una respuesta sobrante de un caso se filtra al siguiente.
+    Object.values(mockFiles).forEach((fn) => fn.mockReset());
   });
 
   describe('uploadPDF', () => {
@@ -99,6 +111,66 @@ describe('googleDrive', () => {
         fileId: 'file-123',
         requestBody: { name: 'JVO-2026-06-01.pdf' },
       });
+    });
+  });
+
+  describe('ensureFolderPath', () => {
+    it('crea los tramos que faltan y cachea el id', async () => {
+      mockFiles.list
+        .mockResolvedValueOnce({ data: { files: [] } })
+        .mockResolvedValueOnce({ data: { files: [{ id: 'internet-id' }] } });
+      mockFiles.create.mockResolvedValueOnce({ data: { id: 'root-id' } });
+
+      expect(await ensureFolderPath(['Facturas suministros', 'Internet'])).toBe('internet-id');
+      expect(mockFiles.create).toHaveBeenCalledWith(expect.objectContaining({
+        requestBody: expect.objectContaining({ name: 'Facturas suministros', parents: ['test-folder-id'] }),
+      }));
+
+      await ensureFolderPath(['Facturas suministros', 'Internet']);
+      expect(mockFiles.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('no crea nada si la ruta no tiene tramos', async () => {
+      expect(await ensureFolderPath([])).toBe('test-folder-id');
+      expect(await ensureFolderPath(['', '  '])).toBe('test-folder-id');
+      expect(mockFiles.list).not.toHaveBeenCalled();
+      expect(mockFiles.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('uploadFacturaPDF', () => {
+    it('sube un PDF a la carpeta indicada', async () => {
+      mockFiles.create.mockResolvedValueOnce({ data: { id: 'pdf-1' } });
+      expect(await uploadFacturaPDF(Buffer.from('%PDF'), '2026-12.pdf', 'internet-id')).toBe('pdf-1');
+      expect(mockFiles.create).toHaveBeenCalledWith(expect.objectContaining({
+        requestBody: { name: '2026-12.pdf', parents: ['internet-id'] },
+      }));
+    });
+  });
+
+  describe('existeArchivoEnCarpeta', () => {
+    it('busca por nombre y carpeta y devuelve true si ya existe', async () => {
+      mockFiles.list.mockResolvedValueOnce({ data: { files: [{ id: 'pdf-1' }] } });
+
+      expect(await existeArchivoEnCarpeta('2026-12.pdf', 'internet-id')).toBe(true);
+      expect(mockFiles.list).toHaveBeenCalledWith({
+        q: "name='2026-12.pdf' and 'internet-id' in parents and trashed=false",
+        fields: 'files(id)',
+        pageSize: 1,
+      });
+    });
+
+    it('devuelve false si la carpeta está vacía', async () => {
+      mockFiles.list.mockResolvedValueOnce({ data: { files: [] } });
+      expect(await existeArchivoEnCarpeta('2026-12.pdf', 'internet-id')).toBe(false);
+    });
+
+    it('escapa las comillas del nombre en la consulta', async () => {
+      mockFiles.list.mockResolvedValueOnce({ data: { files: [] } });
+      await existeArchivoEnCarpeta("factura d'energia.pdf", 'internet-id');
+      expect(mockFiles.list).toHaveBeenCalledWith(expect.objectContaining({
+        q: "name='factura d\\'energia.pdf' and 'internet-id' in parents and trashed=false",
+      }));
     });
   });
 });

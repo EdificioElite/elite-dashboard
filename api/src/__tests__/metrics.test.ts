@@ -11,6 +11,15 @@ import {
   contadoresDesactualizados,
   contadoresResetsTotal,
   contadoresUltimaIngestaTimestamp,
+  facturasEmailsTotal,
+  facturasIngestasTotal,
+  facturasParserErroresTotal,
+  facturasPdfsTotal,
+  facturasSuministrosDescargasTotal,
+  adminReglasTotal,
+  tareasEjecucionesTotal,
+  exportarContadoresFacturas,
+  aplicarContadoresFacturas,
 } from '../lib/metrics';
 
 describe('metrics', () => {
@@ -65,5 +74,130 @@ describe('metrics', () => {
 
     const faltantes = (await contadoresFaltantes.get()).values;
     expect(faltantes.find((v) => v.labels.device_identification === '72569463')?.value).toBe(1);
+  });
+
+  it('expone las métricas del pipeline de facturas', async () => {
+    facturasEmailsTotal.inc({ resultado: 'procesado' });
+    facturasEmailsTotal.inc({ resultado: 'ignorado' });
+    facturasIngestasTotal.inc({ tipo: 'internet' });
+    facturasParserErroresTotal.inc({ tipo: 'electricidad', parser: 'iberdrola-electricidad' });
+    facturasPdfsTotal.inc({ resultado: 'subido' });
+    facturasPdfsTotal.inc({ resultado: 'reutilizado' });
+
+    const emails = (await facturasEmailsTotal.get()).values;
+    expect(emails.find((v) => v.labels.resultado === 'procesado')?.value).toBe(1);
+    expect(emails.find((v) => v.labels.resultado === 'ignorado')?.value).toBe(1);
+
+    const ingestas = (await facturasIngestasTotal.get()).values;
+    expect(ingestas.find((v) => v.labels.tipo === 'internet')?.value).toBe(1);
+
+    const errores = (await facturasParserErroresTotal.get()).values;
+    expect(
+      errores.find(
+        (v) => v.labels.tipo === 'electricidad' && v.labels.parser === 'iberdrola-electricidad',
+      )?.value,
+    ).toBe(1);
+
+    const pdfs = (await facturasPdfsTotal.get()).values;
+    expect(pdfs.find((v) => v.labels.resultado === 'subido')?.value).toBe(1);
+    expect(pdfs.find((v) => v.labels.resultado === 'reutilizado')?.value).toBe(1);
+  });
+
+  it('expone descargas de facturas de suministros y acciones sobre reglas', async () => {
+    facturasSuministrosDescargasTotal.inc({ client: 'dashboard' });
+    adminReglasTotal.inc({ action: 'crear' });
+    adminReglasTotal.inc({ action: 'editar' });
+
+    const descargas = (await facturasSuministrosDescargasTotal.get()).values;
+    expect(descargas.find((v) => v.labels.client === 'dashboard')?.value).toBe(1);
+
+    const acciones = (await adminReglasTotal.get()).values;
+    expect(acciones.find((v) => v.labels.action === 'crear')?.value).toBe(1);
+    expect(acciones.find((v) => v.labels.action === 'editar')?.value).toBe(1);
+  });
+
+  it('exporta los cuatro contadores de ingesta de facturas con sus labels', async () => {
+    facturasEmailsTotal.inc({ resultado: 'procesado' }, 2);
+    facturasIngestasTotal.inc({ tipo: 'internet' }, 3);
+    facturasParserErroresTotal.inc({ tipo: 'electricidad', parser: 'iberdrola' }, 4);
+    facturasPdfsTotal.inc({ resultado: 'subido' }, 5);
+    // Fuera del snapshot: contadores de tareas y de descargas.
+    tareasEjecucionesTotal.inc({ job: 'facturas-email', outcome: 'success' });
+    facturasSuministrosDescargasTotal.inc({ client: 'dashboard' });
+    facturasDescargasTotal.inc({ client: 'dashboard', scope: 'admin' });
+
+    const snapshot = await exportarContadoresFacturas();
+
+    expect(snapshot).toHaveLength(4);
+    expect(snapshot).toEqual(
+      expect.arrayContaining([
+        { name: 'dashboard_facturas_emails_total', labels: { resultado: 'procesado' }, value: 2 },
+        { name: 'dashboard_facturas_ingestas_total', labels: { tipo: 'internet' }, value: 3 },
+        {
+          name: 'dashboard_facturas_parser_errores_total',
+          labels: { tipo: 'electricidad', parser: 'iberdrola' },
+          value: 4,
+        },
+        { name: 'dashboard_facturas_pdfs_total', labels: { resultado: 'subido' }, value: 5 },
+      ]),
+    );
+  });
+
+  it('aplica en el padre los contadores exportados sumando el valor recibido', async () => {
+    facturasEmailsTotal.inc({ resultado: 'procesado' }, 2);
+    facturasIngestasTotal.inc({ tipo: 'internet' }, 3);
+    facturasParserErroresTotal.inc({ tipo: 'electricidad', parser: 'iberdrola' }, 4);
+    facturasPdfsTotal.inc({ resultado: 'subido' }, 5);
+    const snapshot = await exportarContadoresFacturas();
+
+    register.resetMetrics();
+    facturasEmailsTotal.inc({ resultado: 'procesado' }, 1);
+
+    aplicarContadoresFacturas(snapshot);
+    aplicarContadoresFacturas(snapshot);
+
+    const emails = (await facturasEmailsTotal.get()).values;
+    expect(emails.find((v) => v.labels.resultado === 'procesado')?.value).toBe(5);
+    const ingestas = (await facturasIngestasTotal.get()).values;
+    expect(ingestas.find((v) => v.labels.tipo === 'internet')?.value).toBe(6);
+    const errores = (await facturasParserErroresTotal.get()).values;
+    expect(
+      errores.find((v) => v.labels.tipo === 'electricidad' && v.labels.parser === 'iberdrola')
+        ?.value,
+    ).toBe(8);
+    const pdfs = (await facturasPdfsTotal.get()).values;
+    expect(pdfs.find((v) => v.labels.resultado === 'subido')?.value).toBe(10);
+  });
+
+  it('ignora métricas desconocidas y valores o labels inválidos en el snapshot', async () => {
+    expect(() =>
+      aplicarContadoresFacturas([
+        { name: 'dashboard_desconocida_total', labels: { resultado: 'procesado' }, value: 10 },
+        { name: 'dashboard_facturas_emails_total', labels: { resultado: 'procesado' }, value: -1 },
+        { name: 'dashboard_facturas_emails_total', labels: { resultado: 'procesado' }, value: NaN },
+        { name: 'dashboard_facturas_emails_total', labels: { resultado: 'procesado' }, value: '2' },
+        { name: 'dashboard_facturas_emails_total', labels: {}, value: 2 },
+        { name: 'dashboard_facturas_emails_total', labels: { resultado: 1 }, value: 2 },
+        {
+          name: 'dashboard_facturas_emails_total',
+          labels: { resultado: 'procesado', extra: 'x' },
+          value: 2,
+        },
+        { name: 'dashboard_facturas_ingestas_total', labels: { tipo: 'internet' }, value: 0 },
+        null,
+        'basura',
+        { name: 'dashboard_facturas_pdfs_total', labels: { resultado: 'subido' }, value: 2 },
+      ]),
+    ).not.toThrow();
+
+    const emails = (await facturasEmailsTotal.get()).values;
+    expect(emails).toHaveLength(0);
+    const ingestas = (await facturasIngestasTotal.get()).values;
+    expect(ingestas).toHaveLength(0);
+    const pdfs = (await facturasPdfsTotal.get()).values;
+    expect(pdfs.find((v) => v.labels.resultado === 'subido')?.value).toBe(2);
+
+    expect(() => aplicarContadoresFacturas('no-es-un-array')).not.toThrow();
+    expect(() => aplicarContadoresFacturas(null)).not.toThrow();
   });
 });
