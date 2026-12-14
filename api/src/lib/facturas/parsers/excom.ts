@@ -2,12 +2,19 @@ import type { ContextoFactura, DatosFactura, ParserFactura } from '../tipos';
 import { isoDMY, numeroES } from './formato';
 import { extraerTextoPDFConOrigen } from './texto';
 
-const RE_PERIODO =
-  /periodo(?:\s+de\s+facturaci[oó]n)?\s*:\s*(\d{2}\/\d{2}\/\d{4})\s*[-–]\s*(\d{2}\/\d{2}\/\d{4})/i;
+// Las facturas antiguas usan guiones (`01-08-2025`) y las nuevas barras
+// (`01/08/2025`); se aceptan ambos separadores.
+const FECHA = String.raw`\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}`;
+const RE_PERIODO = new RegExp(
+  String.raw`periodo(?:\s+de\s+facturaci[oó]n)?\s*:\s*(${FECHA})\s*[-–]\s*(${FECHA})`,
+  'i',
+);
 // En la factura real (PDF solo-imagen) el periodo va en la línea del concepto:
 // "cuota 01/11/2026 - 30/11/2026".
-const RE_PERIODO_CUOTA =
-  /cuota\s*(\d{2}\/\d{2}\/\d{4})\s*[-–]\s*(\d{2}\/\d{2}\/\d{4})/i;
+const RE_PERIODO_CUOTA = new RegExp(
+  String.raw`cuota\s*(${FECHA})\s*[-–]\s*(${FECHA})`,
+  'i',
+);
 // Tolera texto entre "importe total" y los dos puntos ("Importe total factura:"),
 // pero exige el símbolo `€` para no confundirlo con bases imponibles o IVA.
 const RE_IMPORTE = /importe\s+total(?:\s+[^\s:]+){0,3}\s*:\s*([\d.]+,\d{2})\s*€/i;

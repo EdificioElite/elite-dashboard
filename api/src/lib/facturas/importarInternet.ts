@@ -1,6 +1,8 @@
+import { config } from '../../config';
 import { descargarArchivo, listarArchivosEnCarpeta } from '../googleDrive';
 import type { ArchivoDrive } from '../googleDrive';
 import { logger } from '../logger';
+import { extraerFacturaGemini } from './gemini';
 import { construirClave } from './ingesta';
 import { excomInternet } from './parsers/excom';
 import {
@@ -33,9 +35,14 @@ export interface ImportarDeps {
   upsert?: (fila: FilaFactura) => Promise<void>;
   linea?: LineaSuministro | null;
   ahora?: () => Date;
+  geminiFallback?: (pdf: Buffer) => Promise<DatosFactura | null>;
   logger?: {
     warn: (...args: unknown[]) => void;
   };
+}
+
+function faltanCampos(datos: DatosFactura): boolean {
+  return datos.importe === null || !datos.periodoInicio || !datos.periodoFin;
 }
 
 function nombrePdf(nombre: string): string {
@@ -94,6 +101,11 @@ export async function importarFacturasInternet(
     upsert: over.upsert ?? upsertFactura,
     linea: over.linea ?? null,
     ahora: over.ahora ?? (() => new Date()),
+    geminiFallback:
+      over.geminiFallback ??
+      (config.facturasParserFallback === 'gemini' && config.geminiApiKey.trim()
+        ? (pdf: Buffer) => extraerFacturaGemini(pdf, { apiKey: config.geminiApiKey })
+        : undefined),
     logger: over.logger ?? logger,
   };
 
@@ -113,7 +125,31 @@ export async function importarFacturasInternet(
       }
 
       const pdf = await deps.descargar(archivo.id);
-      const datos = await deps.parsear(pdf);
+      let datos = await deps.parsear(pdf);
+
+      // Gemini solo si faltan periodo o importe; el parser/OCR siempre va
+      // primero. Si tampoco devuelve los campos, no se registra una fila
+      // incompleta: se cuenta como error para reintentar en otra pasada.
+      if (faltanCampos(datos) && deps.geminiFallback) {
+        const respaldo = await deps.geminiFallback(pdf);
+        if (respaldo) {
+          datos = {
+            ...respaldo,
+            confianza: 'media',
+            datos: { ...datos.datos, ...respaldo.datos },
+          };
+        }
+      }
+
+      if (faltanCampos(datos)) {
+        resultado.errores += 1;
+        deps.logger.warn(
+          { archivo: archivo.nombre, driveFileId: archivo.id },
+          'El PDF de Internet no tiene periodo e importe ni tras el respaldo Gemini',
+        );
+        continue;
+      }
+
       const nombre = nombrePdf(archivo.nombre);
       const clave = construirClave({
         tipo: 'internet',

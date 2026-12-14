@@ -15,8 +15,8 @@ const LINEA: LineaSuministro = {
 const AHORA = new Date('2026-12-14T20:00:00.000Z');
 
 function datos(
-  periodoInicio: string,
-  periodoFin: string,
+  periodoInicio: string | null,
+  periodoFin: string | null,
   importe: number | null = 20.6,
   confianza: DatosFactura['confianza'] = 'media',
 ): DatosFactura {
@@ -93,6 +93,47 @@ describe('importarFacturasInternet', () => {
         },
       }),
     );
+  });
+
+  it('usa Gemini como respaldo si al parser le falta el periodo', async () => {
+    const geminiFallback = vi.fn(async () => datos('2025-08-01', '2025-08-31'));
+    const d = deps({
+      parsear: vi.fn(async () => datos(null, null, 20, 'baja')),
+      geminiFallback,
+    });
+
+    const resultado = await importarFacturasInternet('carpeta', d);
+
+    expect(resultado).toEqual({ encontrados: 1, importados: 1, saltados: 0, errores: 0 });
+    expect(geminiFallback).toHaveBeenCalledTimes(1);
+    expect(d.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        clave: 'internet:2025-08',
+        periodoInicio: '2025-08-01',
+        periodoFin: '2025-08-31',
+      }),
+    );
+  });
+
+  it('no importa filas incompletas si Gemini tampoco devuelve los campos', async () => {
+    const d = deps({
+      parsear: vi.fn(async () => datos(null, null, 20, 'baja')),
+      geminiFallback: vi.fn(async () => null),
+    });
+
+    const resultado = await importarFacturasInternet('carpeta', d);
+
+    expect(resultado).toEqual({ encontrados: 1, importados: 0, saltados: 0, errores: 1 });
+    expect(d.upsert).not.toHaveBeenCalled();
+  });
+
+  it('no llama a Gemini si el parser ya trae periodo e importe', async () => {
+    const geminiFallback = vi.fn();
+    const d = deps({ geminiFallback });
+
+    await importarFacturasInternet('carpeta', d);
+
+    expect(geminiFallback).not.toHaveBeenCalled();
   });
 
   it('loguea solo el motivo del fallo, sin el error completo', async () => {

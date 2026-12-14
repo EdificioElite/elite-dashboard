@@ -32,6 +32,11 @@ del enlace caducado.
 - Para cada PDF: descarga desde Drive, ejecuta OCR + parser de Excom y hace
   *upsert* en `facturas_suministro` con `drive_file_id` y nombre originales.
   Si falta la extensión en el nombre, se añade `.pdf` en la fila.
+- Si tras el OCR faltan el periodo o el importe, se intenta **Gemini** como
+  respaldo (el mismo extractor de la ingesta). Si tampoco devuelve ambos
+  campos, no se registra una fila incompleta: se cuenta como error y se
+  reintenta en otra ejecución. El parser de Excom acepta periodos con guiones
+  (`01-08-2025`), habituales en los PDFs de 2025.
 - La fila entra con `tipo = 'internet'`, `proveedor = 'excom'`, la línea
   `Internet`, `datos.importado = 'n8n'` / `datos.importadoEn`. Por defecto queda
   en `estado = 'revisar'`; solo pasa a `procesada` si el parser da confianza

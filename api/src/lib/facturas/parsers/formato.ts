@@ -2,9 +2,9 @@
  * Helpers de formato compartidos por los parsers de facturas.
  */
 
-/** Convierte `DD/MM/YYYY` a ISO (`YYYY-MM-DD`). */
+/** Convierte `DD/MM/YYYY` (o `DD-MM-YYYY`) a ISO (`YYYY-MM-DD`). */
 export function isoDMY(dmy: string): string {
-  const [d, m, y] = dmy.split('/');
+  const [d, m, y] = dmy.split(/[/.-]/);
   return `${y}-${m}-${d}`;
 }
 
