@@ -88,7 +88,7 @@ test.describe('Electricidad', () => {
 
       await page.getByRole('button', { name: 'Garaje', exact: true }).click();
       await expect(tabla.locator('tbody tr')).toHaveCount(1);
-      await expect(tabla.getByText('Garaje', { exact: true })).toBeVisible();
+      await expect(tabla.getByText('38,20 €', { exact: true })).toBeVisible();
       await expect(bloque.getByText('Facturas · Garaje', { exact: true })).toBeVisible();
 
       await page.getByRole('button', { name: 'Todas', exact: true }).click();
