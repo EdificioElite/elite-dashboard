@@ -2,7 +2,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 
 import Icon from './Icon';
 import ChartTooltip, { chartTooltipWrapperStyle, chartTooltipSpaceClass, ChartTooltipHint } from './ChartTooltip';
-import { aNumero } from '../lib/format';
+import { agruparResumenPorMes } from '../lib/facturas';
 
 /**
  * Fila de `GET /api/facturas-suministros/resumen`: importe agregado por mes
@@ -38,13 +38,12 @@ export default function FacturasSuministroChart({
   color = '#4A5F7A',
   serie = 'Importe',
 }: Props) {
-  const chartData = data
-    .map((fila) => ({
-      ...fila,
-      mesLabel: fmtMes(fila.mes),
-      importe: aNumero(fila.importe) ?? 0,
-    }))
-    .sort((a, b) => a.mes.localeCompare(b.mes));
+  // El resumen llega agrupado por (mes, línea): se suma por mes para tener una
+  // sola barra por mes, también con las cuatro líneas de Electricidad.
+  const chartData = agruparResumenPorMes(data).map((fila) => ({
+    ...fila,
+    mesLabel: fmtMes(fila.mes),
+  }));
 
   if (chartData.length === 0) {
     return (

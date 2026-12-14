@@ -6,6 +6,7 @@ import FacturasSuministroTable, {
 } from '../components/FacturasSuministroTable';
 import FacturasSuministroChart, { type ResumenMes } from '../components/FacturasSuministroChart';
 import { aNumero } from '../lib/format';
+import { agruparResumenPorMes } from '../lib/facturas';
 
 const TIPO = 'internet';
 
@@ -117,15 +118,13 @@ export default function InternetPage() {
   const ultima = facturas[0] ?? null;
   const ultimaImporte = ultima ? aNumero(ultima.importe) : null;
 
-  // «Últimos 12 meses» se calcula sobre los meses que devuelve el resumen para
-  // no depender del reloj del navegador.
-  const meses = resumen
-    .slice()
-    .sort((a, b) => a.mes.localeCompare(b.mes))
-    .slice(-12);
-  const importes = meses.map((mes) => aNumero(mes.importe)).filter((n): n is number => n !== null);
-  const total12 = importes.length > 0 ? importes.reduce((suma, n) => suma + n, 0) : null;
-  const media = total12 !== null && importes.length > 0 ? total12 / importes.length : null;
+  // «Últimos 12 meses» se calcula sobre los meses distintos que devuelve el
+  // resumen (que agrupa por mes y línea) para no depender del reloj del
+  // navegador. Con Internet hay una fila por mes; en Electricidad, hasta cuatro
+  // (una por línea), y la ventana debe seguir siendo de 12 meses, no de 12 filas.
+  const meses = agruparResumenPorMes(resumen).slice(-12);
+  const total12 = meses.length > 0 ? meses.reduce((suma, mes) => suma + mes.importe, 0) : null;
+  const media = total12 !== null && meses.length > 0 ? total12 / meses.length : null;
 
   return (
     <div className="page-in">
@@ -158,9 +157,9 @@ export default function InternetPage() {
               <Importe valor={total12} />
             </div>
             <p className="mt-2 text-[11px] text-cocoa/50">
-              {importes.length === 0
+              {meses.length === 0
                 ? 'Sin facturas'
-                : `${importes.length} ${importes.length === 1 ? 'mes' : 'meses'} con factura`}
+                : `${meses.length} ${meses.length === 1 ? 'mes' : 'meses'} con factura`}
             </p>
           </article>
 
