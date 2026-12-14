@@ -479,7 +479,8 @@ Registro: `iberdrola-electricidad`, `excom-internet`, `canal-agua`.
 
 ### 12.2 Deterministas
 
-- Texto con `pdf-parse`.
+- Texto con `pdf-parse` **v1.1.1** (PDF.js en JavaScript puro). La v2 arrastra
+  `@napi-rs/canvas`, cuyo binario nativo tumbaba el proceso en el host (SIGILL).
 - Normalización de espacios y saltos.
 - Fechas `DD/MM/YYYY` → ISO; importes `1.234,56` → `1234.56`.
 - Campos críticos: `importe`, `periodo_inicio`, `periodo_fin`, `numero_factura`.
@@ -503,6 +504,8 @@ entrega.
 - Si se activa (`gemini`), solo se envía el PDF cuando el determinista falla,
   con `GEMINI_API_KEY` propia del dashboard.
 - No se usa la credencial de n8n.
+- La ingesta de facturas se ejecuta en un **proceso hijo**, fuera de la API: el
+  parser de PDF nunca se carga en el proceso de Express.
 - La política de privacidad ya contempla el parseo local; si se activa Gemini,
   se actualiza con la base jurídica y el proveedor.
 
@@ -519,16 +522,22 @@ guarda, se marca `revisar` y se avisa. No se hace OCR en la primera versión.
 planificador.registrarTarea({
   nombre: 'facturas-email',
   expresion: '5 * * * *',   // cada hora al minuto 5
-  handler: () => ingestarFacturas(),
+  handler: ejecutarFacturasEnHijo,   // proceso hijo: dist/scripts/facturasSync.js
 });
 ```
+
+La ingesta corre en un proceso hijo (`api/src/scripts/facturasSync.ts`) con
+stdout/stderr heredados. La API nunca importa `ingesta` ni `pdf-parse`: un fallo
+nativo del parser (segfault, SIGILL) o un cuelgue solo mata al hijo, y el padre
+lo registra como error de la tarea. Timeout de 15 minutos con `SIGKILL`.
 
 `registrarTareas` se refactoriza para que cada tarea tenga su propia guarda:
 hoy un `return` temprano por Datadis impediría registrar la de correo.
 
 Se registra si `SCHEDULER_ENABLED` y hay credenciales IMAP (o SMTP como
-fallback). Aparece en `/admin/estado` con su cron, última ejecución, duración,
-resultado y botón **Ejecutar**.
+fallback). Por defecto está activa; `FACTURAS_EMAIL_ENABLED=false` la pausa.
+Aparece en `/admin/estado` con su cron, última ejecución, duración, resultado y
+botón **Ejecutar**.
 
 ### 13.2 Pasos
 

@@ -1,5 +1,6 @@
 import { Planificador } from './scheduler';
 import { sincronizarConsumoElectrico } from './datadis';
+import { ejecutarFacturasEnHijo } from './facturasChild';
 
 export interface TareasDeps {
   schedulerEnabled: boolean;
@@ -7,7 +8,7 @@ export interface TareasDeps {
   datadisPassword?: string;
   imapUser: string;
   imapPass: string;
-  /** La tarea de correo queda apagada salvo activación explícita. */
+  /** La tarea de correo se activa por defecto; `FACTURAS_EMAIL_ENABLED=false` la pausa. */
   facturasEmailEnabled?: boolean;
   handlerDatadis?: () => Promise<void>;
   handlerFacturas?: () => Promise<void>;
@@ -32,13 +33,10 @@ export function registrarTareas(planificador: Planificador, deps: TareasDeps): v
     planificador.registrarTarea({
       nombre: 'facturas-email',
       expresion: '5 * * * *',
-      // Import dinámico: `ingesta.ts` arrastra googleapis, imapflow y
-      // pdf-parse. Cargarlos al arrancar penaliza los despliegues sin IMAP
-      // (o con el planificador apagado), que no ejecutan esta tarea nunca.
-      handler: deps.handlerFacturas ?? (async () => {
-        const { ingestarFacturas } = await import('./facturas/ingesta');
-        await ingestarFacturas();
-      }),
+      // La ingesta corre en un proceso hijo (`facturasSync.js`): así el parser
+      // de PDF (pdf-parse) nunca se carga en la API y un fallo nativo del
+      // parser no puede tumbar Express.
+      handler: deps.handlerFacturas ?? ejecutarFacturasEnHijo,
     });
   }
 }

@@ -83,7 +83,7 @@ export const config = {
   facturasLookbackDays: Number(process.env.FACTURAS_LOOKBACK_DAYS || 90),
   facturasMaxPdfMb: Number(process.env.FACTURAS_MAX_PDF_MB || 15),
   facturasParserFallback: process.env.FACTURAS_PARSER_FALLBACK || 'none',
-  facturasEmailEnabled: process.env.FACTURAS_EMAIL_ENABLED === 'true',
+  facturasEmailEnabled: process.env.FACTURAS_EMAIL_ENABLED !== 'false',
   contadoresIngestUser: process.env.CONTADORES_INGEST_USER || '',
   contadoresIngestPassword: process.env.CONTADORES_INGEST_PASSWORD || '',
   contadoresUptimeUrl: process.env.CONTADORES_UPTIME_URL || '',
