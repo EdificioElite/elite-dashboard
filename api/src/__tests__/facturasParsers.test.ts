@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { getParser } from '../lib/facturas/parsers';
 import { PARSER_NAMES } from '../lib/facturas/parsers/nombres';
@@ -98,5 +100,28 @@ describe('extraerTextoPDF', () => {
     expect(texto).toContain('Importe total: 59,90 €');
     expect(texto).not.toMatch(/\s{2,}/);
     expect(parseTextoExcom(texto, ctx)).toMatchObject({ importe: 59.9, confianza: 'alta' });
+  });
+});
+
+// La factura real de internet llega como PDF solo-imagen: `pdf-parse` no lee
+// la tabla y el cuerpo del correo no trae importe. Este fixture reproduce esa
+// limitación con datos falsos (la tabla está dibujada como imagen) para dejar
+// documentado el caso `revisar` sin depender de OCR.
+describe('PDF de internet solo imagen', () => {
+  it('no extrae la tabla y deja la factura en revisión', async () => {
+    const pdf = readFileSync(
+      join(process.cwd(), 'src', '__tests__', 'fixtures', 'factura-internet-imagen.pdf')
+    );
+    const texto = await extraerTextoPDF(pdf);
+
+    expect(texto.length).toBeLessThan(20);
+    expect(texto).not.toContain('Periodo de facturación');
+    expect(texto).not.toContain('Importe total');
+    expect(parseTextoExcom(texto, ctx)).toMatchObject({
+      periodoInicio: null,
+      periodoFin: null,
+      importe: null,
+      confianza: 'baja',
+    });
   });
 });
