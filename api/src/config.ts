@@ -85,6 +85,7 @@ export const config = {
   facturasLookbackDays: Number(process.env.FACTURAS_LOOKBACK_DAYS || 1300),
   facturasMaxPdfMb: Number(process.env.FACTURAS_MAX_PDF_MB || 15),
   facturasParserFallback: process.env.FACTURAS_PARSER_FALLBACK || 'none',
+  geminiApiKey: process.env.GEMINI_API_KEY || '',
   facturasEmailEnabled: process.env.FACTURAS_EMAIL_ENABLED !== 'false',
   contadoresIngestUser: process.env.CONTADORES_INGEST_USER || '',
   contadoresIngestPassword: process.env.CONTADORES_INGEST_PASSWORD || '',
