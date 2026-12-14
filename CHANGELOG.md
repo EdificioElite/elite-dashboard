@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.33.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.32.1...v1.33.0) (2026-12-14)
+
+
+### Features
+
+* **api:** importar facturas históricas de Internet desde Drive ([#286](https://github.com/EdificioElite/elite-dashboard/issues/286)) ([46450bf](https://github.com/EdificioElite/elite-dashboard/commit/46450bfc57c1a96cd67bf2a21a76245462e43756))
+
 ## [1.32.1](https://github.com/EdificioElite/elite-dashboard/compare/v1.32.0...v1.32.1) (2026-12-14)
 
 
