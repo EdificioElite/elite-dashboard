@@ -8,6 +8,7 @@ import DashboardPage from './pages/DashboardPage';
 import VecinosPage from './pages/VecinosPage';
 import UsuariosPage from './pages/UsuariosPage';
 import AdminAerotermiaPage from './pages/AdminAerotermiaPage';
+import AdminReglasCorreoPage from './pages/AdminReglasCorreoPage';
 import EstadoPage from './pages/EstadoPage';
 import ElectricidadPage from './pages/ElectricidadPage';
 import InternetPage from './pages/InternetPage';
@@ -117,6 +118,7 @@ export default function App() {
           <Route path="/admin/vecinos" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><VecinosPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/usuarios" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><UsuariosPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/aerotermia" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><AdminAerotermiaPage /></AuthLayout></ProtectedRoute>} />
+          <Route path="/admin/reglas-correo" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><AdminReglasCorreoPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/estado" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><EstadoPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/auditoria" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><AuthLayout><AuditoriaPage /></AuthLayout></ProtectedRoute>} />
           <Route path="/admin/vecino/:piso" element={<ProtectedRoute requiredRole={['directiva', 'admin']}><RedirectVecino /></ProtectedRoute>} />
