@@ -115,6 +115,39 @@ describe('GET /api/electricidad', () => {
     expect((await request(app()).get('/api/electricidad/series?rango=toString').set(auth)).status).toBe(400);
   });
 
+  it('agrega por hora los rangos cortos y acepta agregacion explícita', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [
+      { cups: 'ES0022000001333432EV1P', fecha: '2026-12-10', hora: 14, kwh: 2.5 },
+    ] });
+
+    const res = await request(app())
+      .get('/api/electricidad/series?desde=2026-12-10&hasta=2026-12-11')
+      .set('Authorization', `Bearer ${token()}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.agregacion).toBe('hora');
+    const datos = res.body.lineas.find((l: any) => l.nombre === 'Aerotermia').datos;
+    expect(datos).toHaveLength(48);
+    expect(datos.find((d: any) => d.fecha === '2026-12-10T14:00')).toEqual({
+      fecha: '2026-12-10T14:00',
+      kwh: 2.5,
+    });
+
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    const forzada = await request(app())
+      .get('/api/electricidad/series?desde=2026-12-10&hasta=2026-12-11&agregacion=dia')
+      .set('Authorization', `Bearer ${token()}`);
+    expect(forzada.status).toBe(200);
+    expect(forzada.body.agregacion).toBe('dia');
+    expect(forzada.body.lineas[0].datos).toHaveLength(2);
+  });
+
+  it('rechaza agregaciones no válidas y hora en rangos demasiado largos', async () => {
+    const auth = { Authorization: `Bearer ${token()}` };
+    expect((await request(app()).get('/api/electricidad/series?desde=2026-12-10&hasta=2026-12-11&agregacion=minuto').set(auth)).status).toBe(400);
+    expect((await request(app()).get('/api/electricidad/series?desde=2026-12-01&hasta=2026-12-10&agregacion=hora').set(auth)).status).toBe(400);
+  });
+
   it('agrega 12 meses para 365d', async () => {
     mockQuery
       .mockResolvedValueOnce({ rows: [{ ultimo: '2026-12-11' }] })

@@ -30,8 +30,14 @@ interface Resumen {
 interface Series {
   desde: string | null;
   hasta: string | null;
-  agregacion: 'dia' | 'mes';
+  agregacion: 'hora' | 'dia' | 'mes';
   lineas: SerieLinea[];
+}
+
+function diasEntreFechas(desde: string, hasta: string): number {
+  const inicio = new Date(`${desde}T00:00:00Z`).getTime();
+  const fin = new Date(`${hasta}T00:00:00Z`).getTime();
+  return Math.max(1, Math.floor((fin - inicio) / 86_400_000) + 1);
 }
 
 const FORMATO_KWH = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1 });
@@ -113,15 +119,24 @@ export default function ElectricidadPage() {
     const hasta = hastaInput.slice(0, 10);
     if (!desde || !hasta) return;
 
+    // Granularidad adaptativa: por hora hasta 3 días; hasta 7 días si hay una
+    // sola línea seleccionada (la gráfica ocupa todo el ancho).
+    const dias = diasEntreFechas(desde, hasta);
+    // `diasEntreFechas` cuenta días naturales: el preset de 7 días abarca 8
+    // fechas (del día 8 al 15, por ejemplo).
+    const pedirHora = dias <= 8 && (dias <= 3 || lineaSeleccionada !== null);
+    const params = new URLSearchParams({ desde, hasta });
+    if (pedirHora) params.set('agregacion', 'hora');
+
     const peticion = ++peticionSerie.current;
-    apiFetch<Series>(`/electricidad/series?desde=${desde}&hasta=${hasta}`)
+    apiFetch<Series>(`/electricidad/series?${params.toString()}`)
       .then((datos) => {
         if (peticion === peticionSerie.current) setSeries(datos);
       })
       .catch(() => {
         if (peticion === peticionSerie.current) setError(true);
       });
-  }, [desdeInput, hastaInput]);
+  }, [desdeInput, hastaInput, lineaSeleccionada]);
 
   const handlePresetChange = (nuevo: Preset) => {
     setPreset(nuevo);

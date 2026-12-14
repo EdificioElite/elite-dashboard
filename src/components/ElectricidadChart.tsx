@@ -20,7 +20,18 @@ export interface SerieLinea {
   datos: Array<{ fecha: string; kwh: number | null }>;
 }
 
-function etiqueta(fecha: string, agregacion: 'dia' | 'mes'): string {
+function etiqueta(
+  fecha: string,
+  agregacion: 'hora' | 'dia' | 'mes',
+  conFecha = false,
+): string {
+  if (agregacion === 'hora') {
+    const dia = fecha.slice(8, 10);
+    const mes = fecha.slice(5, 7);
+    const hora = fecha.slice(11, 16);
+    if (conFecha) return `${dia}/${mes} ${hora}`;
+    return hora === '01:00' ? `${dia}/${mes}` : hora;
+  }
   if (agregacion === 'mes') {
     const [año, mes] = fecha.split('-').map(Number);
     return new Intl.DateTimeFormat('es-ES', { month: 'short' })
@@ -37,13 +48,13 @@ export default function ElectricidadChart({
   height = 180,
 }: {
   linea: SerieLinea;
-  agregacion: 'dia' | 'mes';
+  agregacion: 'hora' | 'dia' | 'mes';
   height?: number;
 }) {
   return (
     <figure className="glass p-4 m-0">
       <figcaption className="eyebrow mb-2">
-        {linea.nombre} · {agregacion === 'mes' ? 'mensual' : 'diaria'}
+        {linea.nombre} · {agregacion === 'mes' ? 'mensual' : agregacion === 'hora' ? 'horaria' : 'diaria'}
       </figcaption>
       <div className={chartTooltipSpaceClass}>
         <ResponsiveContainer width="100%" height={height}>
@@ -67,7 +78,7 @@ export default function ElectricidadChart({
             />
             <Tooltip
               cursor={false}
-              content={<ChartTooltip unit="kWh" labelFormatter={(label) => etiqueta(label, agregacion)} />}
+              content={<ChartTooltip unit="kWh" labelFormatter={(label) => etiqueta(label, agregacion, true)} />}
               wrapperStyle={chartTooltipWrapperStyle}
             />
             <Bar dataKey="kwh" fill={linea.color} radius={[3, 3, 0, 0]} />
