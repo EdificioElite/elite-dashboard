@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { getParser } from '../lib/facturas/parsers';
+import { PARSER_NAMES } from '../lib/facturas/parsers/nombres';
 import { parseTextoExcom } from '../lib/facturas/parsers/excom';
 import { extraerTextoPDF } from '../lib/facturas/parsers/texto';
 import type { ContextoFactura } from '../lib/facturas/tipos';
@@ -77,6 +78,15 @@ describe('parser Excom', () => {
     for (const nombre of ['constructor', '__proto__', 'toString']) {
       expect(getParser(nombre)).toBeNull();
     }
+  });
+});
+
+describe('nombres de parser', () => {
+  it('PARSER_NAMES coincide con el registro', () => {
+    for (const nombre of PARSER_NAMES) {
+      expect(getParser(nombre)?.nombre).toBe(nombre);
+    }
+    expect(PARSER_NAMES).toHaveLength(3);
   });
 });
 

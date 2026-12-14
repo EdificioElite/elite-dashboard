@@ -10,6 +10,15 @@ vi.mock('../lib/auditoria', () => ({
   diffCampos: vi.fn(() => ({ before: {}, after: {}, changed: [] })),
 }));
 
+// `adminReglasCorreo` solo valida nombres de parser: no debe arrastrar
+// `pdf-parse` (ni `@napi-rs/canvas`) al cargarse. El mock solo se evalúa si
+// alguna dependencia del módulo importa el paquete.
+const pdfParseImportado = vi.hoisted(() => ({ valor: false }));
+vi.mock('pdf-parse', () => {
+  pdfParseImportado.valor = true;
+  return { PDFParse: class {} };
+});
+
 import { query } from '../db';
 import { registrarAuditoria } from '../lib/auditoria';
 import { adminReglasTotal } from '../lib/metrics';
@@ -60,6 +69,12 @@ async function contadorReglas(): Promise<Record<string, number>> {
 beforeEach(() => {
   vi.clearAllMocks();
   registrarAuditoriaMock.mockResolvedValue(undefined);
+});
+
+describe('carga del módulo', () => {
+  it('no importa pdf-parse al cargar la ruta', () => {
+    expect(pdfParseImportado.valor).toBe(false);
+  });
 });
 
 it('rechaza a un usuario normal', async () => {

@@ -3,7 +3,7 @@ import { query } from '../db';
 import { authMiddleware } from '../middleware/auth';
 import { requireRole, requireAdmin } from '../middleware/roles';
 import { logger } from '../lib/logger';
-import { getParser } from '../lib/facturas/parsers';
+import { PARSER_NAMES } from '../lib/facturas/parsers/nombres';
 import { adminReglasTotal } from '../lib/metrics';
 import { registrarAuditoria, diffCampos } from '../lib/auditoria';
 import type { ModoExtraccion, TipoSuministro } from '../lib/facturas/tipos';
@@ -12,6 +12,9 @@ const router = Router();
 
 const TIPOS: TipoSuministro[] = ['electricidad', 'internet', 'agua'];
 const MODOS: ModoExtraccion[] = ['adjunto', 'enlace'];
+// Solo los nombres: cargar el registro de parsers arrastraría `pdf-parse` y
+// `@napi-rs/canvas` en el arranque de la API, que no los necesita para validar.
+const PARSER_VALIDOS = new Set<string>(PARSER_NAMES);
 
 // Columnas editables, en el orden en que viajan como parámetros. La fila de
 // respuesta es la de `reglas_correo` tal cual (snake_case), como en el resto
@@ -120,7 +123,7 @@ function validarRegla(
   // En una edición parcial solo se valida el registro si el cuerpo trae
   // `parser`. Las reglas sembradas pueden apuntar a parsers que aún no están
   // desplegados (Task 15); eso no debe impedir activar/desactivar la regla.
-  if (opciones.validarParser !== false && getParser(parser) === null) {
+  if (opciones.validarParser !== false && !PARSER_VALIDOS.has(parser)) {
     return { error: `El parser "${parser}" no existe` };
   }
 
