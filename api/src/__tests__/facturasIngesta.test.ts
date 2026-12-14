@@ -474,6 +474,48 @@ describe('ingestarFacturas: estados y limpieza', () => {
     }));
   });
 
+  it('resuelve la línea por datos.contrato si la referencia es el CUPS', async () => {
+    parserFake.datos.referencia = 'ES 0022 0000 0133 3432 EV';
+    parserFake.datos.datos = { contrato: '898418392' };
+    const d = deps({
+      cargarReglas: vi.fn(async () => [
+        { ...regla, tipo: 'electricidad', proveedor: 'iberdrola', parser: 'iberdrola-electricidad' },
+      ]),
+      cargarLineas: vi.fn(async () => [
+        { id: 1, tipo: 'electricidad', referencia: '898418392', nombre: 'Aerotermia', carpetaDrive: 'Electricidad/Aerotermia', color: null, activa: true },
+      ]),
+    });
+
+    await ingestarFacturas(d);
+
+    expect(d.upsertFactura).toHaveBeenCalledWith(expect.objectContaining({ lineaId: 1 }));
+  });
+
+  it('usa la fecha de emisión como periodo si la factura no trae periodo', async () => {
+    parserFake.datos.referencia = '898418392';
+    parserFake.datos.periodoInicio = null;
+    parserFake.datos.periodoFin = null;
+    parserFake.datos.fechaEmision = '2025-11-03';
+    const d = deps({
+      cargarReglas: vi.fn(async () => [
+        { ...regla, tipo: 'electricidad', proveedor: 'iberdrola', parser: 'iberdrola-electricidad' },
+      ]),
+      cargarLineas: vi.fn(async () => [
+        { id: 1, tipo: 'electricidad', referencia: '898418392', nombre: 'Aerotermia', carpetaDrive: 'Electricidad/Aerotermia', color: null, activa: true },
+      ]),
+    });
+
+    await ingestarFacturas(d);
+
+    expect(d.upsertFactura).toHaveBeenCalledWith(
+      expect.objectContaining({
+        periodoInicio: '2025-11-03',
+        periodoFin: '2025-11-03',
+        nombreArchivo: '2025-11.pdf',
+      }),
+    );
+  });
+
   it('marca revisar si no hay línea para la referencia', async () => {
     parserFake.datos.referencia = '999';
     const d = deps();

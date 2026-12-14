@@ -30,3 +30,26 @@ export function resolverLinea(
   if (referencia) return candidatas.find((l) => l.referencia === referencia) ?? null;
   return candidatas.length === 1 ? candidatas[0] : null;
 }
+
+/**
+ * Resuelve la línea probando primero `referencia` y después los
+ * identificadores que el parser o Gemini pueden haber dejado en `datos`
+ * (`contrato`, `cups`). Así una factura cuyo `referencia` es el CUPS no se
+ * queda sin línea si el contrato viene en `datos.contrato`.
+ */
+export function resolverLineaDesdeDatos(
+  lineas: LineaSuministro[],
+  tipo: TipoSuministro,
+  datos: { referencia: string | null; datos?: Record<string, unknown> | null },
+): LineaSuministro | null {
+  const candidatas = [datos.referencia, datos.datos?.contrato, datos.datos?.cups]
+    .filter((valor): valor is string => typeof valor === 'string' && valor.trim() !== '')
+    .map((valor) => valor.trim());
+
+  if (candidatas.length === 0) return resolverLinea(lineas, tipo, null);
+  for (const referencia of candidatas) {
+    const linea = resolverLinea(lineas, tipo, referencia);
+    if (linea) return linea;
+  }
+  return null;
+}

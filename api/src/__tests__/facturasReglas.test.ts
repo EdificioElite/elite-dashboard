@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { coincideRegla, elegirRegla, resolverLinea } from '../lib/facturas/reglas';
+import {
+  coincideRegla,
+  elegirRegla,
+  resolverLinea,
+  resolverLineaDesdeDatos,
+} from '../lib/facturas/reglas';
 import type { LineaSuministro, ReglaCorreo } from '../lib/facturas/tipos';
 
 const regla = (over: Partial<ReglaCorreo> = {}): ReglaCorreo => ({
@@ -53,5 +58,23 @@ describe('resolverLinea', () => {
 
   it('resuelve la única línea del tipo si no hay referencia', () => {
     expect(resolverLinea([linea({ tipo: 'internet', referencia: '', nombre: 'Internet' })], 'internet', null)?.nombre).toBe('Internet');
+  });
+
+  it('resuelve por contrato cuando la referencia es el CUPS', () => {
+    expect(
+      resolverLineaDesdeDatos([linea()], 'electricidad', {
+        referencia: 'ES 0022 0000 0133 3432 EV',
+        datos: { contrato: '898418392' },
+      })?.nombre,
+    ).toBe('Aerotermia');
+  });
+
+  it('no resuelve por el único candidato si la referencia no casa', () => {
+    expect(
+      resolverLineaDesdeDatos([linea()], 'electricidad', {
+        referencia: 'ES 0000',
+        datos: { contrato: '000' },
+      }),
+    ).toBeNull();
   });
 });
