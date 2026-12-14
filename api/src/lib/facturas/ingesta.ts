@@ -443,6 +443,15 @@ async function procesarPDF(
     }
   }
 
+  // Un cargo puntual (por ejemplo, cambio de potencia) no trae periodo de
+  // facturación ni consumo. Se marca como `especial` para que la futura
+  // facturación no lo reparta como una factura de consumo normal.
+  const sinPeriodo = !datos.periodoInicio && !datos.periodoFin;
+  const claseFactura =
+    regla.tipo === 'electricidad' && sinPeriodo && datos.consumo === null
+      ? 'especial'
+      : 'consumo';
+
   // Cargos puntuales (por ejemplo, cambio de potencia) no traen periodo de
   // facturación; se usa la fecha de emisión para que aparezcan en su mes.
   if (
@@ -532,6 +541,7 @@ async function procesarPDF(
     emailMessageId: mensaje.messageId,
     estado,
     motivoEstado,
+    claseFactura,
     datos: datos.datos,
   });
   facturasIngestasTotal.inc({ tipo: regla.tipo });

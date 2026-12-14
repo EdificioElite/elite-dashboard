@@ -3,6 +3,7 @@ import type { LineaSuministro, ReglaCorreo, TipoSuministro } from './tipos';
 
 export type EstadoFactura = 'procesada' | 'revisar' | 'error';
 export type UnidadConsumo = 'kWh' | 'm3';
+export type ClaseFactura = 'consumo' | 'especial';
 export type EstadoEmail = 'procesado' | 'ignorado' | 'error';
 
 // Fila de `facturas_suministro`. En TS camelCase; el SQL usa snake_case.
@@ -25,6 +26,7 @@ export interface FilaFactura {
   emailMessageId: string | null;
   estado: EstadoFactura;
   motivoEstado: string | null;
+  claseFactura: ClaseFactura;
   datos: Record<string, unknown>;
 }
 
@@ -236,9 +238,9 @@ export async function upsertFactura(fila: FilaFactura): Promise<void> {
        (clave, tipo, proveedor, linea_id, numero_factura, referencia,
         periodo_inicio, periodo_fin, fecha_emision, importe, moneda, consumo,
         unidad_consumo, drive_file_id, nombre_archivo, email_message_id,
-        estado, motivo_estado, datos)
+        estado, motivo_estado, datos, clase_factura)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-             $14, $15, $16, $17, $18, $19)
+             $14, $15, $16, $17, $18, $19, $20)
      ON CONFLICT (clave) DO UPDATE SET
        tipo = EXCLUDED.tipo,
        proveedor = EXCLUDED.proveedor,
@@ -258,6 +260,7 @@ export async function upsertFactura(fila: FilaFactura): Promise<void> {
        estado = EXCLUDED.estado,
        motivo_estado = EXCLUDED.motivo_estado,
        datos = EXCLUDED.datos,
+       clase_factura = EXCLUDED.clase_factura,
        updated_at = NOW()`,
     [
       fila.clave,
@@ -279,6 +282,7 @@ export async function upsertFactura(fila: FilaFactura): Promise<void> {
       fila.estado,
       fila.motivoEstado,
       JSON.stringify(fila.datos),
+      fila.claseFactura,
     ],
   );
 }

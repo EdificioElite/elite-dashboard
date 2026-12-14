@@ -31,7 +31,8 @@ describe('repositorio de facturas', () => {
       periodoInicio: '2026-12-01', periodoFin: '2026-12-31', fechaEmision: null,
       importe: 59.9, moneda: 'EUR', consumo: null, unidadConsumo: null,
       driveFileId: 'pdf-1', nombreArchivo: '2026-12.pdf',
-      emailMessageId: '<a@b>', estado: 'procesada', motivoEstado: null, datos: {},
+      emailMessageId: '<a@b>', estado: 'procesada', motivoEstado: null,
+      claseFactura: 'consumo', datos: {},
     });
     expect(mockQuery.mock.calls[0][0]).toContain('ON CONFLICT (clave) DO UPDATE');
   });
@@ -167,6 +168,7 @@ describe('upsertFactura', () => {
       importe: 42.5, moneda: 'EUR', consumo: 120.5, unidadConsumo: 'kWh' as const,
       driveFileId: null, nombreArchivo: '2026-12.pdf',
       emailMessageId: '<a@b>', estado: 'revisar' as const, motivoEstado: 'importe dudoso',
+      claseFactura: 'consumo' as const,
       datos: { confianza: 'media' },
     };
 
@@ -180,6 +182,7 @@ describe('upsertFactura', () => {
       'electricidad:2026-12', 'electricidad', 'iberdrola', 1, 'F-1', '898418392',
       '2026-12-01', '2026-12-31', '2026-12-02', 42.5, 'EUR', 120.5, 'kWh',
       null, '2026-12.pdf', '<a@b>', 'revisar', 'importe dudoso', JSON.stringify({ confianza: 'media' }),
+      'consumo',
     ]);
   });
 });
