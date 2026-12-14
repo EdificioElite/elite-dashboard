@@ -53,7 +53,7 @@ export function fmtPeriodoFactura(
 ): string {
   const desde = fmtDia(inicio);
   const hasta = fmtDia(fin);
-  if (desde && hasta) return `${desde} — ${hasta}`;
+  if (desde && hasta) return desde === hasta ? desde : `${desde} — ${hasta}`;
   return desde || hasta || '—';
 }
 

@@ -18,7 +18,7 @@ import { extraerPDFDeEnlace, extraerPDFsAdjuntos } from './extraccion';
 import type { FuncionFetch } from './extraccion';
 import { extraerFacturaGemini } from './gemini';
 import { getParser } from './parsers';
-import { elegirRegla, resolverLinea } from './reglas';
+import { elegirRegla, resolverLineaDesdeDatos } from './reglas';
 import {
   actualizarSincronizacion,
   cargarLineas,
@@ -443,7 +443,20 @@ async function procesarPDF(
     }
   }
 
-  const linea = resolverLinea(lineas, regla.tipo, datos.referencia);
+  // Cargos puntuales (por ejemplo, cambio de potencia) no traen periodo de
+  // facturación; se usa la fecha de emisión para que aparezcan en su mes.
+  if (
+    datos.fechaEmision &&
+    (!datos.periodoInicio || !datos.periodoFin)
+  ) {
+    datos = {
+      ...datos,
+      periodoInicio: datos.periodoInicio ?? datos.fechaEmision,
+      periodoFin: datos.periodoFin ?? datos.fechaEmision,
+    };
+  }
+
+  const linea = resolverLineaDesdeDatos(lineas, regla.tipo, datos);
   const datosClave: DatosParaClave = {
     tipo: regla.tipo,
     numeroFactura: datos.numeroFactura,
