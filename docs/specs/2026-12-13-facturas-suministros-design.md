@@ -62,9 +62,12 @@ consumos sin esperar a retirar n8n.
   Gmail: la app OAuth solo tiene Drive y la verificación de Google ya está
   cerrada. Mismas credenciales que el SMTP (`SMTP_USER` / `SMTP_PASS`), o
   variables `IMAP_*` propias.
-- **IMAP:** `imap.gmail.com:993` con TLS. La carpeta útil es
-  `[Gmail]/All Mail` (special-use `\All`), porque las facturas pueden estar
-  etiquetadas y fuera de la bandeja de entrada.
+- **IMAP:** `imap.gmail.com:993` con TLS. La carpeta útil es la de
+  special-use `\All` (All Mail), porque las facturas pueden estar etiquetadas y
+  fuera de la bandeja de entrada. Su nombre depende del idioma del buzón
+  (`[Gmail]/All Mail`, `[Gmail]/Todos`, `[Google Mail]/All Mail`...), así que
+  con `IMAP_FOLDER=auto` se descubre con `LIST` y se cae a `INBOX` si el
+  servidor no expone el flag.
 - **Solo lectura:** nunca se marcan como leídas, se mueven ni se etiquetan.
 - **Drive:** OAuth de usuario con refresh token, igual que las juntas. El
   refresh token actual sirve; no hace falta reconsentir.
@@ -371,7 +374,7 @@ Los patrones exactos se ajustan con correos reales antes de activar la regla.
 | `IMAP_SECURE` | `true` | TLS |
 | `IMAP_USER` | `SMTP_USER` | Cuenta |
 | `IMAP_PASS` | `SMTP_PASS` | Contraseña de aplicación |
-| `IMAP_FOLDER` | `[Gmail]/All Mail` | Carpeta por defecto |
+| `IMAP_FOLDER` | `auto` | `auto` descubre la carpeta `\All` (cae a `INBOX`); una ruta explícita también vale |
 | `FACTURAS_LOOKBACK_DAYS` | `90` | Primera pasada |
 | `FACTURAS_MAX_PDF_MB` | `15` | Límite por PDF |
 

@@ -79,7 +79,9 @@ export const config = {
   imapSecure: (process.env.IMAP_SECURE || 'true') !== 'false',
   imapUser: process.env.IMAP_USER || process.env.SMTP_USER || '',
   imapPass: process.env.IMAP_PASS || process.env.SMTP_PASS || '',
-  imapFolder: process.env.IMAP_FOLDER || '[Gmail]/All Mail',
+  // `auto` descubre la carpeta `\All` con LIST (el nombre depende del idioma
+  // del buzón: `[Gmail]/All Mail`, `[Gmail]/Todos`, `[Google Mail]/All Mail`...)
+  imapFolder: process.env.IMAP_FOLDER || 'auto',
   facturasLookbackDays: Number(process.env.FACTURAS_LOOKBACK_DAYS || 90),
   facturasMaxPdfMb: Number(process.env.FACTURAS_MAX_PDF_MB || 15),
   facturasParserFallback: process.env.FACTURAS_PARSER_FALLBACK || 'none',

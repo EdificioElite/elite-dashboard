@@ -15,10 +15,25 @@ export interface MensajeImap {
 }
 
 export interface ImapClient {
-  /** Busca los mensajes desde `desde` en `carpeta` (por defecto, `IMAP_FOLDER`). */
+  /**
+   * Busca los mensajes desde `desde` en `carpeta` (por defecto, `IMAP_FOLDER`).
+   * Con `auto` la carpeta se descubre con el flag especial-use `\All`.
+   */
   buscar(desde: Date, carpeta?: string): Promise<MensajeImap[]>;
+  /** Igual que `buscar`: `auto` resuelve la carpeta `\All` antes de abrirla. */
   descargar(uid: number, carpeta?: string): Promise<MensajeCrudo>;
   cerrar(): Promise<void>;
+}
+
+/** Valor de `IMAP_FOLDER`/`carpeta_imap` que significa "descubre la carpeta". */
+const CARPETA_AUTO = 'auto';
+
+/**
+ * `undefined`, la cadena vacía y `auto` piden descubrir la carpeta; cualquier
+ * otro valor es una ruta IMAP real y se usa tal cual.
+ */
+function esCarpetaAuto(carpeta: string | undefined): boolean {
+  return !carpeta || carpeta === CARPETA_AUTO;
 }
 
 function normalizarFecha(valor: Date | string | undefined): Date {
@@ -62,9 +77,31 @@ export async function crearClienteImap(): Promise<ImapClient> {
 
   await cliente.connect();
 
+  // Con `auto` la carpeta se resuelve una sola vez por conexión: `list()` es una
+  // llamada de red y Gmail expone All Mail con el nombre del idioma del buzón.
+  let carpetaDescubierta: string | undefined;
+
+  async function resolverCarpeta(solicitada?: string): Promise<string> {
+    const carpeta = solicitada ?? config.imapFolder;
+    if (!esCarpetaAuto(carpeta)) return carpeta;
+    if (carpetaDescubierta) return carpetaDescubierta;
+
+    const buzones = await cliente.list();
+    const todos = buzones.find((buzon) => buzon.specialUse === '\\All');
+    carpetaDescubierta = todos?.path ?? 'INBOX';
+    logger.info(
+      { carpeta: carpetaDescubierta, descubierta: Boolean(todos) },
+      todos
+        ? 'Carpeta IMAP "auto" resuelta por el flag \\All'
+        : 'Carpeta IMAP "auto" sin \\All: se usa INBOX',
+    );
+    return carpetaDescubierta;
+  }
+
   return {
-    async buscar(desde: Date, carpeta = config.imapFolder): Promise<MensajeImap[]> {
-      const lock = await cliente.getMailboxLock(carpeta, {
+    async buscar(desde: Date, carpeta?: string): Promise<MensajeImap[]> {
+      const carpetaResuelta = await resolverCarpeta(carpeta);
+      const lock = await cliente.getMailboxLock(carpetaResuelta, {
         readOnly: true,
       });
 
@@ -85,7 +122,7 @@ export async function crearClienteImap(): Promise<ImapClient> {
           mensajes.push({
             uid: mensaje.uid,
             uidValidity,
-            carpeta,
+            carpeta: carpetaResuelta,
             messageId:
               envelope?.messageId || `imap:${uidValidity}:${mensaje.uid}`,
             remitente: envelope?.from?.[0]?.address || '',
@@ -99,10 +136,11 @@ export async function crearClienteImap(): Promise<ImapClient> {
       }
     },
 
-    async descargar(uid: number, carpeta = config.imapFolder): Promise<MensajeCrudo> {
+    async descargar(uid: number, carpeta?: string): Promise<MensajeCrudo> {
       // Cada regla puede apuntar a una carpeta distinta, así que se selecciona
       // la carpeta del mensaje antes de pedirlo por UID.
-      const lock = await cliente.getMailboxLock(carpeta, { readOnly: true });
+      const carpetaResuelta = await resolverCarpeta(carpeta);
+      const lock = await cliente.getMailboxLock(carpetaResuelta, { readOnly: true });
       let mensaje;
       try {
         mensaje = await cliente.fetchOne(uid, { source: true }, { uid: true });

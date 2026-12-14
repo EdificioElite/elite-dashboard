@@ -136,12 +136,12 @@ describe('config IMAP', () => {
     vi.resetModules();
   });
 
-  it('usa Gmail y [Gmail]/All Mail por defecto', async () => {
+  it('usa Gmail y la carpeta auto por defecto', async () => {
     const { config } = await import('../config');
     expect(config.imapHost).toBe('imap.gmail.com');
     expect(config.imapPort).toBe(993);
     expect(config.imapSecure).toBe(true);
-    expect(config.imapFolder).toBe('[Gmail]/All Mail');
+    expect(config.imapFolder).toBe('auto');
     expect(config.facturasLookbackDays).toBe(90);
     expect(config.facturasMaxPdfMb).toBe(15);
     expect(config.facturasParserFallback).toBe('none');
