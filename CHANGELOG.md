@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.32.1](https://github.com/EdificioElite/elite-dashboard/compare/v1.32.0...v1.32.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **api:** lee el consumo de la plantilla nueva de Iberdrola y repara facturas antiguas ([#284](https://github.com/EdificioElite/elite-dashboard/issues/284)) ([f137cd6](https://github.com/EdificioElite/elite-dashboard/commit/f137cd69bc73ab25e4bfe2c18d3b6bc1b57e9cfa))
+
 ## [1.32.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.31.0...v1.32.0) (2026-12-14)
 
 
