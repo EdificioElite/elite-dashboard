@@ -30,6 +30,11 @@ interface Props {
   color?: string;
   /** Etiqueta de la serie en el tooltip. */
   serie?: string;
+  /**
+   * Métrica del resumen que se dibuja. Por defecto el importe; Electricidad
+   * reutiliza la misma tarjeta para el consumo (kWh).
+   */
+  metrica?: 'importe' | 'consumo';
 }
 
 export default function FacturasSuministroChart({
@@ -37,7 +42,10 @@ export default function FacturasSuministroChart({
   titulo = 'Importe mensual',
   color = '#4A5F7A',
   serie = 'Importe',
+  metrica = 'importe',
 }: Props) {
+  const unidad = metrica === 'consumo' ? 'kWh' : '€';
+
   // El resumen llega agrupado por (mes, línea): se suma por mes para tener una
   // sola barra por mes, también con las cuatro líneas de Electricidad.
   const chartData = agruparResumenPorMes(data).map((fila) => ({
@@ -88,15 +96,15 @@ export default function FacturasSuministroChart({
               tick={{ fill: 'rgba(58,47,36,.44)', fontFamily: "'JetBrains Mono', monospace" }}
               axisLine={false}
               tickLine={false}
-              width={55}
-              tickFormatter={(v: number) => `${v.toFixed(0)} €`}
+              width={metrica === 'consumo' ? 62 : 55}
+              tickFormatter={(v: number) => `${v.toFixed(0)} ${unidad}`}
             />
             <Tooltip
               cursor={false}
-              content={<ChartTooltip unit={{ [serie]: '€' }} />}
+              content={<ChartTooltip unit={{ [serie]: unidad }} />}
               wrapperStyle={chartTooltipWrapperStyle}
             />
-            <Bar dataKey="importe" name={serie} fill={color} radius={[4, 4, 0, 0]} />
+            <Bar dataKey={metrica} name={serie} fill={color} radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
         <ChartTooltipHint className="h-[72px]" />

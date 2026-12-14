@@ -26,8 +26,10 @@ describe('ElectricidadPage', () => {
   beforeEach(() => vi.resetAllMocks());
 
   it('pinta tarjetas, badge y huecos', async () => {
-    vi.mocked(apiFetch).mockImplementation((url) =>
-      Promise.resolve(String(url).includes('resumen') ? resumen : series));
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).startsWith('/facturas-suministros')) return Promise.resolve([]);
+      return Promise.resolve(String(url).includes('resumen') ? resumen : series);
+    });
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
     expect(screen.getByRole('heading', { name: /electricidad/i })).toBeInTheDocument();
@@ -37,8 +39,10 @@ describe('ElectricidadPage', () => {
   });
 
   it('recarga la serie al cambiar de periodo', async () => {
-    vi.mocked(apiFetch).mockImplementation((url) =>
-      Promise.resolve(String(url).includes('resumen') ? resumen : series));
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).startsWith('/facturas-suministros')) return Promise.resolve([]);
+      return Promise.resolve(String(url).includes('resumen') ? resumen : series);
+    });
     const seriesCalls = () => vi.mocked(apiFetch).mock.calls
       .filter(([url]) => String(url).includes('/electricidad/series')).length;
 
@@ -50,17 +54,21 @@ describe('ElectricidadPage', () => {
   });
 
   it('muestra el estado vacío si no hay datos', async () => {
-    vi.mocked(apiFetch).mockImplementation((url) =>
-      Promise.resolve(String(url).includes('resumen')
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).startsWith('/facturas-suministros')) return Promise.resolve([]);
+      return Promise.resolve(String(url).includes('resumen')
         ? { generadoEn: '2026-12-13T12:00:00.000Z', ultimoDato: null, lineas: [] }
-        : { ...series, desde: null, hasta: null, lineas: [] }));
+        : { ...series, desde: null, hasta: null, lineas: [] });
+    });
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByText('Todavía no hay datos de consumo eléctrico.')).toBeInTheDocument());
   });
 
   it('permite elegir fechas libres y recarga con ese rango', async () => {
-    vi.mocked(apiFetch).mockImplementation((url) =>
-      Promise.resolve(String(url).includes('resumen') ? resumen : series));
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).startsWith('/facturas-suministros')) return Promise.resolve([]);
+      return Promise.resolve(String(url).includes('resumen') ? resumen : series);
+    });
     render(<MemoryRouter><ElectricidadPage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByText('Socorro')).toBeInTheDocument());
 
@@ -80,6 +88,7 @@ describe('ElectricidadPage', () => {
     let calls = 0;
 
     vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).startsWith('/facturas-suministros')) return Promise.resolve([]);
       if (String(url).includes('resumen')) return Promise.resolve(resumen);
       calls += 1;
       if (calls === 1) return Promise.resolve(series);

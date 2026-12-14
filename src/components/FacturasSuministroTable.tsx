@@ -10,7 +10,10 @@ export interface FacturaSuministro {
   id: string;
   tipo?: string;
   proveedor?: string | null;
+  /** Nombre de la línea tal y como lo devuelve el listado de la API. */
   linea_nombre?: string | null;
+  /** Alias aceptado de `linea_nombre` (mismo dato con otro nombre). */
+  linea?: string | null;
   linea_color?: string | null;
   numero_factura?: string | null;
   periodo_inicio: string | null;
