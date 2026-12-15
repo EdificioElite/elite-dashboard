@@ -101,21 +101,23 @@ describe('ejecutarFacturasEnHijo', () => {
 
   it('reenvía y captura las líneas de stdout/stderr partidas entre chunks', async () => {
     const hijo = new HijoFalso();
-    hijo.stdout = new PassThrough();
-    hijo.stderr = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    hijo.stdout = stdout;
+    hijo.stderr = stderr;
     const salidaStdout = { write: vi.fn() };
     const salidaStderr = { write: vi.fn() };
 
     const captura = await ejecutarConCaptura(async (cap) => {
       const { promesa } = lanzar(hijo, { salidaStdout, salidaStderr });
-      const finStdout = new Promise((r) => hijo.stdout!.on('end', r));
-      const finStderr = new Promise((r) => hijo.stderr!.on('end', r));
+      const finStdout = new Promise((r) => stdout.on('end', r));
+      const finStderr = new Promise((r) => stderr.on('end', r));
 
-      hijo.stdout.write('{"level":30,"time":1797335200116,"msg":"hola"}\n{"level":30,"time":1797335200117,"msg":"mit');
-      hijo.stdout.write('ad final"}\n');
-      hijo.stdout.end();
-      hijo.stderr.write('{"level":50,"time":1797335200118,"msg":"fallo"}\n');
-      hijo.stderr.end();
+      stdout.write('{"level":30,"time":1797335200116,"msg":"hola"}\n{"level":30,"time":1797335200117,"msg":"mit');
+      stdout.write('ad final"}\n');
+      stdout.end();
+      stderr.write('{"level":50,"time":1797335200118,"msg":"fallo"}\n');
+      stderr.end();
       await Promise.all([finStdout, finStderr]);
       hijo.emit('close', 0, null);
       await promesa;

@@ -197,7 +197,7 @@ router.get(
   requireRole('directiva', 'admin'),
   async (req: Request, res: Response) => {
     try {
-      const nombre = req.params.nombre;
+      const nombre = String(req.params.nombre);
       const existe = planificador.tareas().some((t) => t.nombre === nombre);
       if (!existe) {
         res.status(404).json({ error: 'Tarea no encontrada' });
@@ -212,7 +212,7 @@ router.get(
 
       res.json(ejecucion);
     } catch (err) {
-      logger.error({ err, tarea: req.params.nombre }, 'Última ejecución tarea error');
+      logger.error({ err, tarea: String(req.params.nombre) }, 'Última ejecución tarea error');
       res.status(500).json({ error: 'Error interno del servidor' });
     }
   },
