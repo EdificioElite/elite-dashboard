@@ -24,6 +24,8 @@ export const LINEAS: LineaDatadis[] = [
 
 const POR_CUPS = new Map(LINEAS.map((linea) => [linea.cups, linea]));
 
+export const VENTANA_CONSULTA_MIN_MS = 60 * 60 * 60 * 1000;
+
 export function lineaDe(cups: string): LineaDatadis {
   return (
     POR_CUPS.get(cups) ?? {
@@ -200,6 +202,24 @@ export async function sincronizarConsumoElectrico(opciones: {
     maxMeses,
   });
 
+  const { rows: control } = await db(
+    'SELECT ultima_consulta_at FROM datadis_control WHERE id = 1',
+  );
+  const ultimaConsulta = control[0]?.ultima_consulta_at
+    ? new Date(control[0].ultima_consulta_at as string | Date)
+    : null;
+  if (ultimaConsulta) {
+    const transcurridoMs = ahora.getTime() - ultimaConsulta.getTime();
+    if (transcurridoMs < VENTANA_CONSULTA_MIN_MS) {
+      const horas = Math.floor(transcurridoMs / (60 * 60 * 1000));
+      logger.info(
+        { ultimaConsultaAt: ultimaConsulta.toISOString(), horas },
+        `Sincronización de Datadis omitida: última consulta hace ${horas} h`,
+      );
+      return { cups: 0, filas: 0, desde, hasta, errores: [] };
+    }
+  }
+
   const deps: ClienteDatadisDeps = {
     baseUrl: config.datadisBaseUrl,
     user: config.datadisUser,
@@ -211,7 +231,9 @@ export async function sincronizarConsumoElectrico(opciones: {
     sleep: dormir,
   };
 
+  logger.info({}, 'Datadis: iniciando login');
   const token = await login(deps);
+  logger.info({}, 'Datadis: consultando suministros');
   const supplies = await getSupplies(token, deps);
   const presentes = new Set(supplies.map((s) => s.cups));
   for (const linea of LINEAS) {
@@ -235,6 +257,19 @@ export async function sincronizarConsumoElectrico(opciones: {
     hasta,
     errores: [],
   };
+
+  if (supplies.length > 0) {
+    await db(
+      `INSERT INTO datadis_control (id, ultima_consulta_at)
+       VALUES (1, $1)
+       ON CONFLICT (id) DO UPDATE SET ultima_consulta_at = EXCLUDED.ultima_consulta_at`,
+      [ahora.toISOString()],
+    );
+    logger.info(
+      { ultimaConsultaAt: ahora.toISOString() },
+      'Guard de Datadis actualizado',
+    );
+  }
 
   for (let i = 0; i < supplies.length; i++) {
     const supply = supplies[i];

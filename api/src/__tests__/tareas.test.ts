@@ -2,9 +2,13 @@ import { describe, it, expect, vi } from 'vitest';
 import { registrarTareas } from '../lib/tareas';
 import { crearPlanificador } from '../lib/scheduler';
 import { ejecutarFacturasEnHijo } from '../lib/facturasChild';
+import { sincronizarConsumoElectrico } from '../lib/datadis';
 
 vi.mock('../lib/facturasChild', () => ({
   ejecutarFacturasEnHijo: vi.fn(async () => undefined),
+}));
+vi.mock('../lib/datadis', () => ({
+  sincronizarConsumoElectrico: vi.fn(async () => undefined),
 }));
 
 const planificador = () => ({ registrarTarea: vi.fn() }) as any;
@@ -134,5 +138,20 @@ describe('registrarTareas', () => {
 
     await tarea.handler();
     expect(ejecutarFacturasEnHijo).toHaveBeenCalledTimes(1);
+  });
+
+  it('el handler por defecto de datadis-consumo ejecuta la sincronización con guard', async () => {
+    vi.mocked(sincronizarConsumoElectrico).mockClear();
+    const p = planificador();
+    registrarTareas(p, {
+      schedulerEnabled: true,
+      datadisUser: 'u',
+      datadisPassword: 'p',
+      imapUser: '',
+      imapPass: '',
+    });
+    const tarea = p.registrarTarea.mock.calls[0][0];
+    await tarea.handler();
+    expect(sincronizarConsumoElectrico).toHaveBeenCalledTimes(1);
   });
 });
