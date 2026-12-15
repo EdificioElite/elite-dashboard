@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { aplicarContadoresFacturas } from './metrics';
+import { capturarSalida } from './capturaLog';
 
 export interface HijoDeps {
   spawnFn?: typeof spawn;
@@ -9,6 +10,8 @@ export interface HijoDeps {
   timeoutMs?: number;
   /** Aplica los contadores que el hijo envía por IPC (inyectable en tests). */
   aplicarMetricas?: (snapshot: unknown) => void;
+  salidaStdout?: { write(chunk: string): unknown };
+  salidaStderr?: { write(chunk: string): unknown };
 }
 
 /** 15 minutos: la ingesta de correo recorre IMAP y descarga PDFs. */
@@ -28,10 +31,10 @@ export function rutaScriptFacturas(): string {
  * Ejecuta la ingesta de facturas en un proceso hijo y espera a que termine.
  *
  * Aísla la API del parser de PDF: un fallo nativo (segfault, SIGILL) o un
- * cuelgue del parser solo mata al hijo, nunca al proceso de Express. El hijo
- * hereda stdout/stderr, así que sus logs de pino aparecen en el contenedor; el
- * padre únicamente registra el resultado. Los contadores de facturas viajan
- * por un canal IPC aparte para que `/metrics` los exponga desde el padre.
+ * cuelgue del parser solo mata al hijo, nunca al proceso de Express. El padre
+ * redirige stdout/stderr del hijo al suyo y, además, captura sus líneas para
+ * el log de la ejecución activa. Los contadores de facturas viajan por un canal
+ * IPC aparte para que `/metrics` los exponga desde el padre.
  */
 export function ejecutarFacturasEnHijo(deps: HijoDeps = {}): Promise<void> {
   const spawnFn = deps.spawnFn ?? spawn;
@@ -54,11 +57,18 @@ export function ejecutarFacturasEnHijo(deps: HijoDeps = {}): Promise<void> {
     try {
       hijo = spawnFn(process.execPath, [scriptPath], {
         env: process.env,
-        stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       });
     } catch (err) {
       reject(err);
       return;
+    }
+
+    if (hijo.stdout) {
+      capturarSalida(hijo.stdout, deps.salidaStdout ?? process.stdout);
+    }
+    if (hijo.stderr) {
+      capturarSalida(hijo.stderr, deps.salidaStderr ?? process.stderr);
     }
 
     hijo.on('message', (mensaje) => {
