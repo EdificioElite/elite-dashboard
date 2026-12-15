@@ -1,3 +1,13 @@
+import { logger } from './logger';
+
+export interface PoliticaReintentos {
+  intentos: number;
+  backoffsMs: number[];
+}
+
+const SIN_REINTENTOS: PoliticaReintentos = { intentos: 1, backoffsMs: [] };
+const REINTENTOS_LOGIN: PoliticaReintentos = { intentos: 3, backoffsMs: [5000, 15000] };
+
 export interface ConsumoDatadis {
   cups: string;
   date: string;
@@ -33,11 +43,12 @@ async function pedir(
   url: string,
   init: RequestInit,
   deps: ClienteDatadisDeps,
-  intentos = 2,
+  politica: PoliticaReintentos = SIN_REINTENTOS,
 ): Promise<Response> {
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const endpoint = new URL(url).pathname;
 
-  for (let intento = 1; intento <= intentos; intento++) {
+  for (let intento = 1; intento <= politica.intentos; intento++) {
     let res: Response;
     try {
       res = await fetchImpl(url, {
@@ -45,16 +56,23 @@ async function pedir(
         signal: AbortSignal.timeout(deps.timeoutMs),
       });
     } catch (err) {
-      if (intento === intentos) throw err;
-      await deps.sleep?.(1000);
+      if (intento === politica.intentos) throw err;
+      logger.warn(
+        { endpoint, intento, intentos: politica.intentos, err },
+        'Reintento de Datadis tras error de red',
+      );
+      await deps.sleep?.(politica.backoffsMs[intento - 1] ?? 0);
       continue;
     }
 
     if (res.ok) return res;
 
-    if (res.status >= 500 || res.status === 429) {
-      if (intento === intentos) throw new Error(`Datadis ${res.status}`);
-      await deps.sleep?.(1000);
+    if (res.status >= 500 && intento < politica.intentos) {
+      logger.warn(
+        { endpoint, intento, intentos: politica.intentos, status: res.status },
+        'Reintento de Datadis tras 5xx',
+      );
+      await deps.sleep?.(politica.backoffsMs[intento - 1] ?? 0);
       continue;
     }
 
@@ -77,6 +95,7 @@ export async function login(deps: ClienteDatadisDeps): Promise<string> {
       body,
     },
     deps,
+    REINTENTOS_LOGIN,
   );
   return res.text();
 }
@@ -94,6 +113,7 @@ export async function getSupplies(
       },
     },
     deps,
+    REINTENTOS_LOGIN,
   );
   return res.json() as Promise<SupplyDatadis[]>;
 }
@@ -122,6 +142,7 @@ export async function getConsumption(
       },
     },
     deps,
+    SIN_REINTENTOS,
   );
   return res.json() as Promise<ConsumoDatadis[]>;
 }
