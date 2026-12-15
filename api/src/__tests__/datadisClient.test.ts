@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { login, getSupplies, getConsumption } from '../lib/datadisClient';
 
+vi.mock('../lib/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
 const deps = (fetchImpl: typeof fetch, sleep = vi.fn().mockResolvedValue(undefined)) => ({
   baseUrl: 'https://datadis.test',
   user: 'usuario',
@@ -56,5 +60,59 @@ describe('cliente Datadis', () => {
     const fetch4 = vi.fn().mockResolvedValue(new Response('no', { status: 400 }));
     await expect(getSupplies('t', deps(fetch4 as unknown as typeof fetch))).rejects.toThrow(/400/);
     expect(fetch4).toHaveBeenCalledTimes(1);
+  });
+
+  it('login reintenta timeout hasta 3 intentos con backoff 5 s y 15 s', async () => {
+    const fetchImpl = vi.fn()
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce(new Response('token', { status: 200 }));
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    await expect(login(deps(fetchImpl as unknown as typeof fetch, sleep))).resolves.toBe('token');
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(sleep.mock.calls).toEqual([[5000], [15000]]);
+  });
+
+  it('login deja de reintentar tras 3 intentos fallidos', async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new Error('timeout'));
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    await expect(login(deps(fetchImpl as unknown as typeof fetch, sleep))).rejects.toThrow('timeout');
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(sleep.mock.calls).toEqual([[5000], [15000]]);
+  });
+
+  it('suministros reintenta 5xx hasta 3 intentos', async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(new Response('boom', { status: 503 }))
+      .mockResolvedValueOnce(new Response('boom', { status: 502 }))
+      .mockResolvedValueOnce(new Response('[]', { status: 200 }));
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    await expect(getSupplies('t', deps(fetchImpl as unknown as typeof fetch, sleep))).resolves.toEqual([]);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(sleep.mock.calls).toEqual([[5000], [15000]]);
+  });
+
+  it('no reintenta 429 en suministros', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response('no', { status: 429 }));
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    await expect(getSupplies('t', deps(fetchImpl as unknown as typeof fetch, sleep))).rejects.toThrow(/429/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('consumo no reintenta 429, 5xx ni timeout', async () => {
+    for (const respuesta of [
+      () => Promise.resolve(new Response('no', { status: 429 })),
+      () => Promise.resolve(new Response('boom', { status: 503 })),
+      () => Promise.reject(new Error('timeout')),
+    ]) {
+      const fetchImpl = vi.fn().mockImplementation(respuesta);
+      const sleep = vi.fn().mockResolvedValue(undefined);
+      await expect(
+        getConsumption('t', 'ES1', '2026/11', '2026/12', deps(fetchImpl as unknown as typeof fetch, sleep)),
+      ).rejects.toThrow();
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    }
   });
 });
