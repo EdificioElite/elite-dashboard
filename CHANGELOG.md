@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.37.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.36.0...v1.37.0) (2026-12-15)
+
+
+### Features
+
+* granularidad horaria adaptativa en Datadis ([#299](https://github.com/EdificioElite/elite-dashboard/issues/299)) ([4b9074b](https://github.com/EdificioElite/elite-dashboard/commit/4b9074b84eefe5e159406c2668edd055cb78335f))
+
+
+### Bug Fixes
+
+* **web:** quita 24h y Todo de la barra de filtros de Electricidad ([#297](https://github.com/EdificioElite/elite-dashboard/issues/297)) ([1ab9932](https://github.com/EdificioElite/elite-dashboard/commit/1ab9932ed6e1378587d713bacd15ecff85a94588))
+
 ## [1.36.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.35.0...v1.36.0) (2026-12-14)
 
 
