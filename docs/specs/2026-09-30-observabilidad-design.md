@@ -16,8 +16,9 @@ Además, un dashboard de Grafana que consume esas métricas.
 ## Contexto
 
 - El backend (`api/`) usa `express-prom-bundle` para métricas HTTP (expuestas en
-  `/metrics`), y `pino` + `pino-http` para logs. `prom-client` **no** es
-  dependencia directa (lo trae `express-prom-bundle` de forma transitiva).
+  `/metrics`), y `pino` + `pino-http` para logs. La librería de métricas es
+  `@prometheus-io/client` (sustituta oficial de `prom-client`), compartida con
+  `express-prom-bundle`.
 - `pino-http` loguea método, url, headers (redactando `authorization` y
   `cookie`), status y `responseTime`, pero **no** el body. Por eso hoy no se ve
   qué email pide un reset.
@@ -44,9 +45,9 @@ igual; solo "no llegan" a Prometheus hasta que PR1 esté desplegado).
 
 ## Métricas
 
-Nuevo módulo `api/src/lib/metrics.ts` usando `prom-client` (nueva dependencia
-directa). `express-prom-bundle` se configura para compartir el mismo registry →
-un único `/metrics` con métricas HTTP + custom.
+Nuevo módulo `api/src/lib/metrics.ts` usando `@prometheus-io/client` (nueva
+dependencia directa). `express-prom-bundle` se configura para compartir el mismo
+registry → un único `/metrics` con métricas HTTP + custom.
 
 Convención: prefijo `dashboard_`, counters con sufijo `_total`, labels en
 minúsculas y de baja cardinalidad. **Nunca** se usan `email`, `piso` ni `ip`

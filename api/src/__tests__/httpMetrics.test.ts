@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
 import express from 'express';
-import { register } from 'prom-client';
+import { register } from '@prometheus-io/client';
 import { createHttpMetrics } from '../lib/httpMetrics';
 
 describe('httpMetrics', () => {

@@ -43,13 +43,14 @@ import {
   nombreEnColision,
 } from '../lib/facturas/ingesta';
 import { config } from '../config';
-import { register } from 'prom-client';
+import { register } from '@prometheus-io/client';
 import {
   facturasEmailsTotal,
   facturasIngestasTotal,
   facturasParserErroresTotal,
   facturasPdfsTotal,
 } from '../lib/metrics';
+import { etiquetasDe } from './etiquetas';
 
 const regla = {
   id: 1, nombre: 'Internet Excom', activa: true, tipo: 'internet', proveedor: 'excom',
@@ -603,7 +604,9 @@ describe('ingestarFacturas: métricas', () => {
 
     const errores = (await facturasParserErroresTotal.get()).values;
     expect(
-      errores.find((v) => v.labels.tipo === 'internet' && v.labels.parser === 'excom-internet')?.value,
+      errores.find(
+        (v) => etiquetasDe(v).tipo === 'internet' && etiquetasDe(v).parser === 'excom-internet',
+      )?.value,
     ).toBe(1);
 
     const emails = (await facturasEmailsTotal.get()).values;
