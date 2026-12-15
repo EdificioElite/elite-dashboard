@@ -126,4 +126,45 @@ describe('EstadoPage', () => {
     render(<MemoryRouter><EstadoPage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByText(/no hay contadores esperados/i)).toBeInTheDocument());
   });
+
+  it('abre el log al hacer click en el chip de error', async () => {
+    const tareaError = {
+      ...tarea,
+      ultimoOutcome: 'error' as const,
+      ultimoError: 'timeout',
+    };
+    const ejecucion = {
+      id: 42,
+      tarea: 'datadis-consumo',
+      inicio: '2026-12-15T05:00:00.000Z',
+      fin: '2026-12-15T05:01:01.753Z',
+      duracionMs: 61753,
+      outcome: 'error' as const,
+      error: { mensaje: 'timeout', tipo: 'TimeoutError', stack: 'TimeoutError: timeout', detalle: null },
+      log: [{ ts: '2026-12-15T05:00:00.100Z', nivel: 'info' as const, mensaje: 'Tarea iniciada', contexto: {} }],
+    };
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).includes('/ejecuciones/ultima')) return Promise.resolve(ejecucion as any);
+      return Promise.resolve(foto({ tareas: [tareaError] }) as any);
+    });
+
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+    const boton = await screen.findByRole('button', { name: /ver log de la última ejecución fallida de datadis-consumo/i });
+    await userEvent.click(boton);
+
+    const dialog = await screen.findByRole('dialog', { name: 'datadis-consumo' });
+    expect(dialog).toBeInTheDocument();
+    expect(apiFetch).toHaveBeenCalledWith('/admin/tareas/datadis-consumo/ejecuciones/ultima');
+    expect(await screen.findByText('Tarea iniciada')).toBeInTheDocument();
+  });
+
+  it('no hace clicable el chip OK', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(foto({ tareas: [tarea] }));
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('datadis-consumo')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /ver log/i })).not.toBeInTheDocument();
+    const fila = screen.getByText('datadis-consumo').closest('tr')!;
+    const ok = within(fila).getByText('OK');
+    expect(ok.tagName).not.toBe('BUTTON');
+  });
 });
