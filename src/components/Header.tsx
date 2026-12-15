@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 import { canViewAdmin } from '../lib/roles';
 import { ADMIN_NAV, EDIFICIO_NAV } from '../lib/nav';
@@ -115,16 +115,6 @@ export default function Header() {
               <div className="px-4 py-2 text-[11px] text-cocoa/40 border-b border-cocoa/6 font-mono">
                 {user?.email}
               </div>
-              {showAdmin && (
-                <Link
-                  to="/docs"
-                  role="menuitem"
-                  onClick={() => setOpen(false)}
-                  className="block w-full text-left px-4 py-2.5 text-[13px] text-cocoa/70 hover:text-cocoa hover:bg-accent/5 no-underline font-sans"
-                >
-                  Documentación
-                </Link>
-              )}
               <button
                 onClick={() => { setOpen(false); setShowPasswordModal(true); }}
                 className="w-full text-left px-4 py-2.5 text-[13px] text-cocoa/70 hover:text-cocoa hover:bg-accent/5 bg-transparent border-none cursor-pointer font-sans"

@@ -93,39 +93,20 @@ describe('Header', () => {
     await user.click(screen.getByLabelText(/Menú de usuario/));
   }
 
-  it('offers the documentation to admin from the user menu', async () => {
-    mockStore.mockReturnValue({
-      user: { vecino_piso: '1A', email: 'admin@test.com', role: 'admin' },
-      logout: vi.fn(),
-    });
-    renderHeader();
-    await openUserMenu();
-    expect(screen.getByRole('menuitem', { name: 'Documentación' })).toHaveAttribute(
-      'href',
-      '/docs',
-    );
-  });
-
-  it('offers the documentation to directiva from the user menu', async () => {
-    mockStore.mockReturnValue({
-      user: { vecino_piso: '1A', email: 'directiva@test.com', role: 'directiva' },
-      logout: vi.fn(),
-    });
-    renderHeader();
-    await openUserMenu();
-    expect(screen.getByRole('menuitem', { name: 'Documentación' })).toHaveAttribute(
-      'href',
-      '/docs',
-    );
-  });
-
-  it('does not offer the documentation to vecinos', async () => {
-    renderHeader();
-    await openUserMenu();
-    expect(
-      screen.queryByRole('menuitem', { name: 'Documentación' }),
-    ).not.toBeInTheDocument();
-  });
+  it.each(['admin', 'directiva', 'usuario'])(
+    'does not offer the documentation in the user menu for %s',
+    async (role) => {
+      mockStore.mockReturnValue({
+        user: { vecino_piso: '1A', email: `${role}@test.com`, role },
+        logout: vi.fn(),
+      });
+      renderHeader();
+      await openUserMenu();
+      expect(
+        screen.queryByRole('menuitem', { name: 'Documentación' }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it('does not link to the emergency documentation', async () => {
     mockStore.mockReturnValue({
