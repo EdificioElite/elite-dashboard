@@ -75,7 +75,7 @@ Todo endpoint nuevo (y todo evento de negocio relevante) debe ser observable:
 - **Las tablas de n8n (`contadores`, `consumos`, `facturas`, `facturaelectrica`, `emailsprocesadosn8n`) son de otro servicio.** El dashboard no modifica su esquema; las lee y, en `contadores`, escribe la ingesta del datalogger (`POST /api/contadores`, migracion `012`), que solo tiene `INSERT`/`UPDATE`. `consumos` y `emailsprocesadosn8n` no se consultan desde el dashboard. `vecinos` es propiedad del dashboard y n8n solo la lee.
 - La ingesta de contadores requiere `CONTADORES_INGEST_USER` y `CONTADORES_INGEST_PASSWORD` en el entorno (obligatorias en produccion: la API no arranca sin ellas). `CONTADORES_UPTIME_URL` es opcional; si esta vacia no se envia heartbeat.
 - La tabla `vecinos` es propiedad del dashboard. `n8nuser` solo tiene lectura sobre ella (relacion de solo lectura ya existente, no se modifica).
-- El dashboard es propietario de las tablas `usuarios`, `vecinos`, `email_tokens`, `juntas` y `refresh_tokens`.
+- El dashboard es propietario de las tablas `usuarios`, `vecinos`, `email_tokens`, `juntas`, `refresh_tokens` y `tareas_ejecuciones`.
 - Los cambios de permisos (GRANTs) van en las migraciones — los aplica el init-container con los roles `migrator` / `migrator_dev`.
 - Los roles de runtime son `dashboard_api` (prod) y `dashboard_api_dev` (dev), con minimos privilegios. Los roles `migrator` (prod) y `migrator_dev` (dev) son **SUPERUSER** (las migraciones hacen `ALTER OWNER`/`GRANT`/`CREATE ROLE`) y solo se usan para migrar.
 
@@ -85,6 +85,7 @@ Todo endpoint nuevo (y todo evento de negocio relevante) debe ser observable:
 - Cada tarea se registra con `registrarTarea({ nombre, expresion, handler })` antes de `iniciar()`.
 - La ejecución pasa por un advisory lock de Postgres por tarea; si no se obtiene, se marca `skipped`.
 - Los handlers deben ser idempotentes y tener sus propios timeouts: el lock mantiene una conexión del pool mientras dura la tarea.
+- Cada ejecución (`success`/`error`) se guarda con su log capturado en `tareas_ejecuciones` (últimas 20 por tarea); `/admin/estado` hidrata el estado con la última persistida y el chip `Error` abre el modal con el log. Los logs siguen yendo a stdout/Loki.
 - Métricas `dashboard_tareas_*`; al añadir una tarea, actualiza el dashboard de Grafana y la documentación.
 
 ## Testing
