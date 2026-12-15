@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
 import Icon from '../components/Icon';
+import LogEjecucionModal from '../components/LogEjecucionModal';
 import { useAuthStore } from '../store/auth';
 import { canManage } from '../lib/roles';
 
@@ -82,7 +83,7 @@ function duracionTarea(ms: number | null): string {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
-function ChipTarea({ tarea }: { tarea: EstadoTarea }) {
+function ChipTarea({ tarea, onVerError }: { tarea: EstadoTarea; onVerError: (nombre: string) => void }) {
   if (tarea.enCurso) {
     return (
       <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream" style={{ background: 'var(--link)' }}>
@@ -99,13 +100,16 @@ function ChipTarea({ tarea }: { tarea: EstadoTarea }) {
   }
   if (tarea.ultimoOutcome === 'error') {
     return (
-      <span
-        className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream"
+      <button
+        type="button"
+        onClick={() => onVerError(tarea.nombre)}
+        className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream cursor-pointer"
         style={{ background: 'var(--accent-2)' }}
-        title={tarea.ultimoError ?? 'Error en la última ejecución'}
+        title="Ver log de la última ejecución"
+        aria-label={`Ver log de la última ejecución fallida de ${tarea.nombre}`}
       >
         Error
-      </span>
+      </button>
     );
   }
   if (tarea.ultimoOutcome === 'skipped') {
@@ -166,6 +170,7 @@ export default function EstadoPage() {
   const [refrescando, setRefrescando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ejecutando, setEjecutando] = useState<string | null>(null);
+  const [tareaLog, setTareaLog] = useState<string | null>(null);
   const { user } = useAuthStore();
   const puedeEjecutar = user ? canManage(user.role) : false;
 
@@ -388,7 +393,7 @@ export default function EstadoPage() {
                           <td className="font-mono text-[12px] text-cocoa/60">{tarea.expresion}</td>
                           <td>{fechaLocal(tarea.ultimaEjecucion ?? tarea.ultimoIntento)}</td>
                           <td>{duracionTarea(tarea.duracionMs)}</td>
-                          <td><ChipTarea tarea={tarea} /></td>
+                          <td><ChipTarea tarea={tarea} onVerError={setTareaLog} /></td>
                           {puedeEjecutar && (
                             <td>
                               <button
@@ -415,6 +420,7 @@ export default function EstadoPage() {
           </>
         )}
       </main>
+      {tareaLog && <LogEjecucionModal tarea={tareaLog} onClose={() => setTareaLog(null)} />}
     </div>
   );
 }

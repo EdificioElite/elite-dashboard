@@ -1,15 +1,24 @@
 import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ejecutarFacturasEnHijo, rutaScriptFacturas } from '../lib/facturasChild';
+import { ejecutarConCaptura } from '../lib/capturaLog';
 import { facturasEmailsTotal, register } from '../lib/metrics';
 
 class HijoFalso extends EventEmitter {
   kill = vi.fn(() => true);
+  stdout?: PassThrough;
+  stderr?: PassThrough;
 }
 
 function lanzar(
   hijo: HijoFalso,
-  extra: { timeoutMs?: number; aplicarMetricas?: (snapshot: unknown) => void } = {},
+  extra: {
+    timeoutMs?: number;
+    aplicarMetricas?: (snapshot: unknown) => void;
+    salidaStdout?: { write(chunk: string): unknown };
+    salidaStderr?: { write(chunk: string): unknown };
+  } = {},
 ) {
   const spawnFn = vi.fn(() => hijo) as unknown as typeof import('node:child_process').spawn;
   const promesa = ejecutarFacturasEnHijo({
@@ -76,18 +85,50 @@ describe('ejecutarFacturasEnHijo', () => {
     expect(hijo.kill).toHaveBeenCalledWith('SIGKILL');
   });
 
-  it('lanza el script compilado con node, hereda stdout/stderr y abre canal IPC', () => {
+  it('lanza el script compilado con node, redirige stdout/stderr y abre canal IPC', () => {
     const hijo = new HijoFalso();
     const { promesa, spawnFn } = lanzar(hijo);
 
     expect(spawnFn).toHaveBeenCalledWith(
       process.execPath,
       ['/app/dist/scripts/facturasSync.js'],
-      expect.objectContaining({ stdio: ['ignore', 'inherit', 'inherit', 'ipc'] }),
+      expect.objectContaining({ stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }),
     );
 
     hijo.emit('close', 0, null);
     return promesa;
+  });
+
+  it('reenvía y captura las líneas de stdout/stderr partidas entre chunks', async () => {
+    const hijo = new HijoFalso();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    hijo.stdout = stdout;
+    hijo.stderr = stderr;
+    const salidaStdout = { write: vi.fn() };
+    const salidaStderr = { write: vi.fn() };
+
+    const captura = await ejecutarConCaptura(async (cap) => {
+      const { promesa } = lanzar(hijo, { salidaStdout, salidaStderr });
+      const finStdout = new Promise((r) => stdout.on('end', r));
+      const finStderr = new Promise((r) => stderr.on('end', r));
+
+      stdout.write('{"level":30,"time":1797335200116,"msg":"hola"}\n{"level":30,"time":1797335200117,"msg":"mit');
+      stdout.write('ad final"}\n');
+      stdout.end();
+      stderr.write('{"level":50,"time":1797335200118,"msg":"fallo"}\n');
+      stderr.end();
+      await Promise.all([finStdout, finStderr]);
+      hijo.emit('close', 0, null);
+      await promesa;
+      return cap;
+    });
+
+    expect(salidaStdout.write).toHaveBeenCalled();
+    expect(salidaStderr.write).toHaveBeenCalled();
+    const mensajes = captura.entradas.map((e) => e.mensaje);
+    expect(mensajes).toEqual(['hola', 'mitad final', 'fallo']);
+    expect(captura.entradas[2].nivel).toBe('error');
   });
 
   it('aplica las métricas recibidas por IPC y resuelve igual al cerrar con 0', async () => {
