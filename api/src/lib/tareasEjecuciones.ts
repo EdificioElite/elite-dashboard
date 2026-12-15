@@ -48,57 +48,134 @@ export interface ResumenEjecucion {
 }
 
 export const RETENCION_EJECUCIONES = 20;
+export const MAX_BYTES_DETALLE_ERROR = 16 * 1024;
+const MAX_ITEMS_ARRAY = 200;
+const MAX_LARGO_STRING = 4096;
 
 function valorSeguro(valor: unknown, vistos: WeakSet<object>, profundidad: number): unknown {
   if (valor === null || valor === undefined) return null;
-  if (typeof valor === 'string' || typeof valor === 'number' || typeof valor === 'boolean') {
-    return valor;
+  if (typeof valor === 'string') {
+    return valor.length > MAX_LARGO_STRING
+      ? `${valor.slice(0, MAX_LARGO_STRING)}… [truncado]`
+      : valor;
   }
+  if (typeof valor === 'number' || typeof valor === 'boolean') return valor;
   if (typeof valor === 'bigint') return valor.toString();
   if (typeof valor === 'function' || typeof valor === 'symbol') return undefined;
   if (profundidad > 10) return '[Profundidad máxima]';
   if (valor instanceof Date) return Number.isNaN(valor.getTime()) ? null : valor.toISOString();
+  if (valor instanceof RegExp) return valor.toString();
+  if (Buffer.isBuffer(valor)) return { tipo: 'Buffer', bytes: valor.length };
+  if (ArrayBuffer.isView(valor)) {
+    const nombre = (valor as { constructor?: { name?: string } }).constructor?.name ?? 'Binario';
+    const bytes = (valor as { byteLength?: number }).byteLength ?? 0;
+    return { tipo: nombre, bytes };
+  }
   if (valor instanceof Error) {
-    return {
-      tipo: valor.name,
-      mensaje: valor.message,
-      stack: typeof valor.stack === 'string' ? valor.stack : null,
-    };
+    let tipo = 'Error';
+    let mensaje = '';
+    let stack: string | null = null;
+    try { tipo = valor.name || 'Error'; } catch { /* no legible */ }
+    try { mensaje = valor.message; } catch { mensaje = 'Error no serializable'; }
+    try { stack = typeof valor.stack === 'string' ? valor.stack : null; } catch { stack = null; }
+    return { tipo, mensaje, stack };
   }
   if (typeof valor === 'object') {
     if (vistos.has(valor)) return '[Circular]';
     vistos.add(valor);
     try {
       if (Array.isArray(valor)) {
-        return valor.map((v) => valorSeguro(v, vistos, profundidad + 1) ?? null);
+        const salida = valor
+          .slice(0, MAX_ITEMS_ARRAY)
+          .map((v) => valorSeguro(v, vistos, profundidad + 1) ?? null);
+        if (valor.length > MAX_ITEMS_ARRAY) salida.push(`… [${valor.length - MAX_ITEMS_ARRAY} elementos truncados]`);
+        return salida;
       }
       const salida: Record<string, unknown> = {};
       for (const [clave, v] of Object.entries(valor as Record<string, unknown>)) {
-        const seguro = valorSeguro(v, vistos, profundidad + 1);
-        if (seguro !== undefined) salida[clave] = seguro;
+        try {
+          const seguro = valorSeguro(v, vistos, profundidad + 1);
+          if (seguro !== undefined) salida[clave] = seguro;
+        } catch {
+          salida[clave] = '[No legible]';
+        }
       }
       return salida;
     } finally {
       vistos.delete(valor);
     }
   }
-  return String(valor);
+  try {
+    return String(valor);
+  } catch {
+    return '[No serializable]';
+  }
+}
+
+function limitarDetalle(props: Record<string, unknown>): Record<string, unknown> {
+  let texto: string;
+  try {
+    texto = JSON.stringify(props) ?? '{}';
+  } catch {
+    return { truncado: true };
+  }
+  if (Buffer.byteLength(texto, 'utf8') <= MAX_BYTES_DETALLE_ERROR) return props;
+
+  let corte = Math.min(texto.length, MAX_BYTES_DETALLE_ERROR);
+  while (corte > 0) {
+    const parcial = texto.slice(0, corte);
+    const objeto = { truncado: true, parcial };
+    if (Buffer.byteLength(JSON.stringify(objeto), 'utf8') <= MAX_BYTES_DETALLE_ERROR) return objeto;
+    corte = Math.floor(corte * 0.8);
+  }
+  return { truncado: true, parcial: '' };
 }
 
 export function serializarError(err: unknown): { mensaje: string; detalle: ErrorDetalle } {
-  const mensaje = err instanceof Error ? err.message : String(err);
-  const tipo = err instanceof Error ? (err.name || 'Error') : 'Error';
-  const stack = err instanceof Error && typeof err.stack === 'string' ? err.stack : null;
+  let mensaje: string;
+  try {
+    mensaje = err instanceof Error ? err.message : String(err);
+    if (typeof mensaje !== 'string') mensaje = 'Error no serializable';
+  } catch {
+    mensaje = 'Error no serializable';
+  }
+
+  let tipo = 'Error';
+  let stack: string | null = null;
+  try {
+    if (err instanceof Error) {
+      tipo = err.name || 'Error';
+      stack = typeof err.stack === 'string' ? err.stack : null;
+    }
+  } catch {
+    tipo = 'Error';
+    stack = null;
+  }
 
   let detalle: Record<string, unknown> | null = null;
-  if (err && typeof err === 'object') {
-    const props: Record<string, unknown> = {};
-    for (const [clave, valor] of Object.entries(err as Record<string, unknown>)) {
-      if (clave === 'name' || clave === 'message' || clave === 'stack') continue;
-      const seguro = valorSeguro(valor, new WeakSet<object>(), 0);
-      if (seguro !== undefined) props[clave] = seguro;
+  try {
+    if (err && typeof err === 'object') {
+      const props: Record<string, unknown> = {};
+      let claves: string[] = [];
+      try {
+        claves = Object.keys(err as object);
+      } catch {
+        claves = [];
+      }
+      for (const clave of claves) {
+        if (clave === 'name' || clave === 'message' || clave === 'stack') continue;
+        try {
+          const valor = (err as Record<string, unknown>)[clave];
+          const seguro = valorSeguro(valor, new WeakSet<object>(), 0);
+          if (seguro !== undefined) props[clave] = seguro;
+        } catch {
+          props[clave] = '[No legible]';
+        }
+      }
+      if (Object.keys(props).length > 0) detalle = limitarDetalle(props);
     }
-    if (Object.keys(props).length > 0) detalle = props;
+  } catch {
+    detalle = null;
   }
 
   return { mensaje, detalle: { tipo, stack, detalle } };

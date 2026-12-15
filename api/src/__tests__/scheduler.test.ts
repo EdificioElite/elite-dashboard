@@ -27,7 +27,7 @@ const fakeCron = {
 
 function fakePool(locked: boolean) {
   const client = {
-    query: vi.fn((sql: string) => {
+    query: vi.fn((sql: string, _params?: unknown[]) => {
       if (String(sql).includes('pg_try_advisory_lock')) {
         return Promise.resolve({ rows: [{ locked }] });
       }
@@ -209,6 +209,67 @@ describe('crearPlanificador', () => {
       { err: expect.any(Error), job: 'prueba' },
       'No se pudo guardar la ejecución de la tarea',
     );
+  });
+
+  it('no cambia el outcome error si falla guardar una ejecución fallida', async () => {
+    const { pool } = fakePool(true);
+    guardarEjecucion.mockRejectedValueOnce(new Error('insert failed'));
+    const p = crear({ pool: pool as any, cron: fakeCron as any });
+
+    await p.ejecutar(tarea(vi.fn().mockRejectedValue(new Error('boom'))));
+
+    expect(metric.inc).toHaveBeenCalledTimes(1);
+    expect(metric.inc).toHaveBeenCalledWith({ job: 'prueba', outcome: 'error' });
+    expect(p.estado()[0]).toMatchObject({ ultimoOutcome: 'error', ultimoError: 'boom', enCurso: false });
+    expect(logger.warn).toHaveBeenCalledWith(
+      { err: expect.any(Error), job: 'prueba' },
+      'No se pudo guardar la ejecución de la tarea',
+    );
+  });
+
+  it('libera el lock y la conexión antes de guardar la ejecución', async () => {
+    const { pool, client } = fakePool(true);
+    const orden: string[] = [];
+    const queryBase = client.query;
+    client.query = vi.fn((sql: string, params?: unknown[]) => {
+      if (String(sql).includes('pg_advisory_unlock')) orden.push('unlock');
+      return queryBase(sql, params as any);
+    });
+    client.release = vi.fn(() => {
+      orden.push('release');
+    });
+    guardarEjecucion.mockImplementation(async () => {
+      orden.push('guardar');
+      return 1;
+    });
+    const p = crear({ pool: pool as any, cron: fakeCron as any });
+
+    await p.ejecutar(tarea());
+
+    expect(orden).toEqual(['unlock', 'release', 'guardar']);
+  });
+
+  it('persiste una sola vez un error con getter que explota', async () => {
+    const { pool } = fakePool(true);
+    const err = new Error('base');
+    Object.defineProperty(err, 'explota', {
+      enumerable: true,
+      get() {
+        throw new Error('getter');
+      },
+    });
+    const p = crear({ pool: pool as any, cron: fakeCron as any });
+
+    await expect(p.ejecutar(tarea(vi.fn().mockRejectedValue(err)))).resolves.toBeUndefined();
+
+    expect(metric.inc).toHaveBeenCalledTimes(1);
+    expect(metric.inc).toHaveBeenCalledWith({ job: 'prueba', outcome: 'error' });
+    expect(guardarEjecucion).toHaveBeenCalledTimes(1);
+    expect(guardarEjecucion.mock.calls[0][0]).toMatchObject({
+      outcome: 'error',
+      errorMensaje: 'base',
+    });
+    expect(p.estado()[0]).toMatchObject({ ultimoOutcome: 'error', ultimoError: 'base' });
   });
 
   it('cuenta error si no se puede obtener conexión', async () => {

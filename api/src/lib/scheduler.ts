@@ -75,7 +75,7 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
   }
 
   function mensajeError(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
+    return serializarError(err).mensaje;
   }
 
   function inicializarEstado(tarea: TareaProgramada): void {
@@ -115,24 +115,25 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
       let errorLiberacion: Error | null = null;
       let inicioMs = Date.now();
       let inicioIso = new Date(inicioMs).toISOString();
+      let pendiente: { outcome: OutcomeEjecucion; finMs: number; err: unknown | null } | null = null;
 
       const persistir = async (
         outcome: OutcomeEjecucion,
         finMs: number,
         err: unknown | null,
       ): Promise<void> => {
-        const serializado = err === null ? null : serializarError(err);
-        const datos: EjecucionTareaInput = {
-          tarea: tarea.nombre,
-          inicio: inicioIso,
-          fin: new Date(finMs).toISOString(),
-          duracionMs: Math.max(0, finMs - inicioMs),
-          outcome,
-          errorMensaje: serializado ? serializado.mensaje : null,
-          errorDetalle: serializado ? serializado.detalle : null,
-          log: [...captura.entradas],
-        };
         try {
+          const serializado = err === null ? null : serializarError(err);
+          const datos: EjecucionTareaInput = {
+            tarea: tarea.nombre,
+            inicio: inicioIso,
+            fin: new Date(finMs).toISOString(),
+            duracionMs: Math.max(0, finMs - inicioMs),
+            outcome,
+            errorMensaje: serializado ? serializado.mensaje : null,
+            errorDetalle: serializado ? serializado.detalle : null,
+            log: [...captura.entradas],
+          };
           await guardarEjecucion(datos);
         } catch (guardarErr) {
           logger.warn(
@@ -184,7 +185,7 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
           tareasUltimaEjecucionTimestamp.set({ job: tarea.nombre }, Date.now() / 1000);
           tareasDuracionSegundos.set({ job: tarea.nombre }, duracionMs / 1000);
           logger.info({ job: tarea.nombre, durationMs: duracionMs }, 'Tarea completada');
-          await persistir('success', finMs, null);
+          pendiente = { outcome: 'success', finMs, err: null };
         } catch (err) {
           const finMs = Date.now();
           const duracionMs = finMs - inicio;
@@ -201,7 +202,7 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
           tareasUltimaEjecucionTimestamp.set({ job: tarea.nombre }, Date.now() / 1000);
           tareasDuracionSegundos.set({ job: tarea.nombre }, duracionMs / 1000);
           logger.error({ err, job: tarea.nombre, durationMs: duracionMs }, 'Tarea fallida');
-          await persistir('error', finMs, err);
+          pendiente = { outcome: 'error', finMs, err };
         } finally {
           tareasEnCurso.set({ job: tarea.nombre }, 0);
           actualizarEstado(tarea.nombre, { enCurso: false });
@@ -217,7 +218,7 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
         });
         tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'error' });
         logger.error({ err, job: tarea.nombre }, 'Tarea fallida al obtener o liberar el lock');
-        await persistir('error', finMs, err);
+        pendiente = { outcome: 'error', finMs, err };
       } finally {
         if (cliente) {
           if (bloqueada) {
@@ -243,6 +244,10 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
             logger.error({ err, job: tarea.nombre }, 'Tarea: fallo al devolver la conexión al pool');
           }
         }
+      }
+
+      if (pendiente) {
+        await persistir(pendiente.outcome, pendiente.finMs, pendiente.err);
       }
     });
   }
