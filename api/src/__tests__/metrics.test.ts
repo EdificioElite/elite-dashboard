@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { register } from 'prom-client';
+import { register } from '@prometheus-io/client';
 import type { Request } from 'express';
+import { etiquetasDe } from './etiquetas';
 import {
   loginsTotal,
   passwordResetRequestsTotal,
@@ -44,7 +45,11 @@ describe('metrics', () => {
     const values = (await loginsTotal.get()).values;
     expect(values).toHaveLength(2);
     expect(
-      values.find((v) => v.labels.outcome === 'failure' && v.labels.reason === 'invalid_credentials')?.value
+      values.find(
+        (v) =>
+          etiquetasDe(v).outcome === 'failure' &&
+          etiquetasDe(v).reason === 'invalid_credentials',
+      )?.value
     ).toBe(1);
   });
 
@@ -52,14 +57,14 @@ describe('metrics', () => {
     passwordResetRequestsTotal.inc({ client: 'dashboard', email_found: 'true' });
 
     const values = (await passwordResetRequestsTotal.get()).values;
-    expect(values.find((v) => v.labels.email_found === 'true')?.value).toBe(1);
+    expect(values.find((v) => etiquetasDe(v).email_found === 'true')?.value).toBe(1);
   });
 
   it('incrementa el contador de descargas de facturas con scope', async () => {
     facturasDescargasTotal.inc({ client: 'dashboard', scope: 'admin' });
 
     const values = (await facturasDescargasTotal.get()).values;
-    expect(values.find((v) => v.labels.scope === 'admin')?.value).toBe(1);
+    expect(values.find((v) => etiquetasDe(v).scope === 'admin')?.value).toBe(1);
   });
 
   it('expone las métricas de ingesta de contadores', async () => {
@@ -94,7 +99,9 @@ describe('metrics', () => {
     const errores = (await facturasParserErroresTotal.get()).values;
     expect(
       errores.find(
-        (v) => v.labels.tipo === 'electricidad' && v.labels.parser === 'iberdrola-electricidad',
+        (v) =>
+          etiquetasDe(v).tipo === 'electricidad' &&
+          etiquetasDe(v).parser === 'iberdrola-electricidad',
       )?.value,
     ).toBe(1);
 
@@ -162,8 +169,9 @@ describe('metrics', () => {
     expect(ingestas.find((v) => v.labels.tipo === 'internet')?.value).toBe(6);
     const errores = (await facturasParserErroresTotal.get()).values;
     expect(
-      errores.find((v) => v.labels.tipo === 'electricidad' && v.labels.parser === 'iberdrola')
-        ?.value,
+      errores.find(
+        (v) => etiquetasDe(v).tipo === 'electricidad' && etiquetasDe(v).parser === 'iberdrola',
+      )?.value,
     ).toBe(8);
     const pdfs = (await facturasPdfsTotal.get()).values;
     expect(pdfs.find((v) => v.labels.resultado === 'subido')?.value).toBe(10);

@@ -3,7 +3,7 @@ import { Request, Response, NextFunction } from 'express';
 import request from 'supertest';
 import express from 'express';
 import cors from 'cors';
-import { register } from 'prom-client';
+import { register } from '@prometheus-io/client';
 import authRoutes from '../routes/auth';
 
 process.env.JWT_SECRET = 'test-secret-key';
@@ -41,6 +41,7 @@ vi.mock('../lib/logger', () => ({
 import { query } from '../db';
 import { logger } from '../lib/logger';
 import { loginsTotal } from '../lib/metrics';
+import { etiquetasDe } from './etiquetas';
 
 const mockQuery = query as ReturnType<typeof vi.fn>;
 const mockLogger = logger as unknown as { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
@@ -75,9 +76,9 @@ describe('metrics + logging (auth)', () => {
     expect(
       values.find(
         (v) =>
-          v.labels.client === 'dashboard' &&
-          v.labels.outcome === 'failure' &&
-          v.labels.reason === 'invalid_credentials'
+          etiquetasDe(v).client === 'dashboard' &&
+          etiquetasDe(v).outcome === 'failure' &&
+          etiquetasDe(v).reason === 'invalid_credentials'
       )?.value
     ).toBe(1);
 
@@ -96,7 +97,7 @@ describe('metrics + logging (auth)', () => {
     expect(res.status).toBe(200);
 
     const values = (await register.getSingleMetric('dashboard_password_reset_requests_total')!.get()).values;
-    expect(values.find((v) => v.labels.email_found === 'true')?.value).toBe(1);
+    expect(values.find((v) => etiquetasDe(v).email_found === 'true')?.value).toBe(1);
 
     expect(mockLogger.info).toHaveBeenCalledWith(
       { email: 'test@test.com', emailFound: true },

@@ -25,6 +25,12 @@
       "matchPackageNames": ["@babel/plugin-transform-runtime"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "pdf-parse v2 arrastra @napi-rs/canvas; su binario nativo tumbaba el proceso (ver api/src/lib/facturas/parsers/texto.ts)",
+      "matchPackageNames": ["pdf-parse"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ]
 }

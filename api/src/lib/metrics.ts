@@ -1,4 +1,4 @@
-import { Counter, Gauge, register } from 'prom-client';
+import { Counter, Gauge, register } from '@prometheus-io/client';
 import type { Request } from 'express';
 
 export function clientFromRequest(req: Request): string {
@@ -130,7 +130,7 @@ export interface ContadorFacturasSnapshot {
 const CONTADORES_FACTURAS: ReadonlyArray<{
   name: string;
   labels: readonly string[];
-  contador: Counter;
+  contador: Counter<string>;
 }> = [
   {
     name: 'dashboard_facturas_emails_total',
