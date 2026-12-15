@@ -32,6 +32,20 @@ function generarDias(desde: string, hasta: string): string[] {
   return dias;
 }
 
+function generarHoras(desde: string, hasta: string): string[] {
+  const horas: string[] = [];
+  const d = new Date(`${desde}T00:00:00Z`);
+  const fin = new Date(`${hasta}T00:00:00Z`);
+  while (d <= fin) {
+    const fecha = d.toISOString().slice(0, 10);
+    for (let hora = 1; hora <= 24; hora++) {
+      horas.push(`${fecha}T${String(hora).padStart(2, '0')}:00`);
+    }
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return horas;
+}
+
 function generarMeses(desde: string, hasta: string): string[] {
   const meses: string[] = [];
   let [año, mes] = desde.slice(0, 7).split('-').map(Number);
@@ -71,40 +85,62 @@ function diasEntre(desde: string, hasta: string): number {
 async function consultarSeries(
   desde: string,
   hasta: string,
-  agregacion: 'dia' | 'mes',
+  agregacion: 'hora' | 'dia' | 'mes',
 ) {
-  const datosResult = agregacion === 'mes'
+  const datosResult = agregacion === 'hora'
     ? await query(
       `SELECT cups,
-              to_char(date_trunc('month', fecha), 'YYYY-MM') AS fecha,
-              SUM(consumption_kwh) AS kwh
+              to_char(fecha, 'YYYY-MM-DD') AS fecha,
+              hora,
+              consumption_kwh AS kwh
        FROM consumos_electricos
        WHERE fecha BETWEEN $1 AND $2
-       GROUP BY cups, date_trunc('month', fecha)
-       ORDER BY cups, fecha`,
+       ORDER BY cups, fecha, hora`,
       [desde, hasta],
     )
-    : await query(
-      `SELECT cups,
-              to_char(fecha, 'YYYY-MM-DD') AS fecha,
-              SUM(consumption_kwh) AS kwh
-       FROM consumos_electricos
-       WHERE fecha BETWEEN $1 AND $2
-       GROUP BY cups, fecha
-       ORDER BY cups, fecha`,
-      [desde, hasta],
-    );
+    : agregacion === 'mes'
+      ? await query(
+        `SELECT cups,
+                to_char(date_trunc('month', fecha), 'YYYY-MM') AS fecha,
+                SUM(consumption_kwh) AS kwh
+         FROM consumos_electricos
+         WHERE fecha BETWEEN $1 AND $2
+         GROUP BY cups, date_trunc('month', fecha)
+         ORDER BY cups, fecha`,
+        [desde, hasta],
+      )
+      : await query(
+        `SELECT cups,
+                to_char(fecha, 'YYYY-MM-DD') AS fecha,
+                SUM(consumption_kwh) AS kwh
+         FROM consumos_electricos
+         WHERE fecha BETWEEN $1 AND $2
+         GROUP BY cups, fecha
+         ORDER BY cups, fecha`,
+        [desde, hasta],
+      );
 
-  const filas = datosResult.rows as Array<{ cups: string; fecha: string; kwh: number }>;
+  const filas = datosResult.rows as Array<{
+    cups: string;
+    fecha: string;
+    hora?: number;
+    kwh: number;
+  }>;
   const porCups = new Map<string, Map<string, number>>();
   for (const fila of filas) {
+    const clave =
+      agregacion === 'hora'
+        ? `${fila.fecha}T${String(fila.hora).padStart(2, '0')}:00`
+        : fila.fecha;
     if (!porCups.has(fila.cups)) porCups.set(fila.cups, new Map());
-    porCups.get(fila.cups)!.set(fila.fecha, fila.kwh);
+    porCups.get(fila.cups)!.set(clave, fila.kwh);
   }
 
-  const fechas = agregacion === 'mes'
-    ? generarMeses(desde, hasta)
-    : generarDias(desde, hasta);
+  const fechas = agregacion === 'hora'
+    ? generarHoras(desde, hasta)
+    : agregacion === 'mes'
+      ? generarMeses(desde, hasta)
+      : generarDias(desde, hasta);
 
   return lineasConDatos(new Set(porCups.keys())).map((linea) => {
     const valores = porCups.get(linea.cups);
@@ -209,6 +245,19 @@ router.get('/electricidad/series', authMiddleware, async (req: Request, res: Res
     const desdeQuery = req.query.desde;
     const hastaQuery = req.query.hasta;
     const rangoQuery = req.query.rango;
+    const agregacionQuery = req.query.agregacion;
+
+    if (
+      agregacionQuery !== undefined &&
+      !['hora', 'dia', 'mes'].includes(String(agregacionQuery))
+    ) {
+      res.status(400).json({ error: 'La agregación debe ser hora, dia o mes' });
+      return;
+    }
+    const agregacionPedida =
+      agregacionQuery === undefined
+        ? null
+        : (String(agregacionQuery) as 'hora' | 'dia' | 'mes');
 
     if (desdeQuery !== undefined || hastaQuery !== undefined) {
       if (typeof desdeQuery !== 'string' || typeof hastaQuery !== 'string') {
@@ -222,7 +271,13 @@ router.get('/electricidad/series', authMiddleware, async (req: Request, res: Res
         return;
       }
 
-      const agregacion = diasEntre(desde, hasta) > 120 ? 'mes' : 'dia';
+      const dias = diasEntre(desde, hasta);
+      const agregacion =
+        agregacionPedida ?? (dias <= 3 ? 'hora' : dias > 120 ? 'mes' : 'dia');
+      if (agregacion === 'hora' && dias > 8) {
+        res.status(400).json({ error: 'La agregación por hora solo admite hasta 7 días' });
+        return;
+      }
       const lineas = await consultarSeries(desde, hasta, agregacion);
       res.json({ rango: null, desde, hasta, agregacion, lineas });
       return;

@@ -1,5 +1,5 @@
 import { it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ElectricidadPage from './ElectricidadPage';
@@ -113,6 +113,17 @@ it('filtra Datadis y facturas con la barra única de periodo y línea', async ()
   expect(screen.queryByRole('tab', { name: '24h' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: 'Todo' })).not.toBeInTheDocument();
   expect(calls.some((url) => url.includes('rango=all'))).toBe(false);
+
+  // Con una línea seleccionada, 7 días pide granularidad horaria; con Todas, diaria.
+  const ultimaSerie = () => {
+    const series = calls.filter((url) => url.startsWith('/electricidad/series'));
+    return series[series.length - 1] ?? '';
+  };
+  await userEvent.click(screen.getByRole('tab', { name: '7 dias' }));
+  await waitFor(() => expect(ultimaSerie()).toContain('agregacion=hora'));
+
+  await userEvent.click(screen.getByRole('button', { name: 'Todas' }));
+  await waitFor(() => expect(ultimaSerie()).not.toContain('agregacion=hora'));
 });
 
 it('muestra un estado vacío discreto si no hay facturas eléctricas', async () => {
