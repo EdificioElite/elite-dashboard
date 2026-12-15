@@ -8,6 +8,8 @@ import { rateLimit } from '../middleware/rateLimit';
 import { registrarAuditoria } from '../lib/auditoria';
 import { detectarResets, LecturaPrevia } from '../lib/contadoresIngest';
 import { planificador, EstadoTarea } from '../lib/scheduler';
+import { fusionarUltimasEjecuciones } from '../lib/estadoTareas';
+import { obtenerUltimaEjecucion, obtenerUltimasPorTarea } from '../lib/tareasEjecuciones';
 
 const router = Router();
 
@@ -155,6 +157,9 @@ router.get(
       const desactualizados = contadores.filter((c) => c.estados.includes('desactualizado')).length;
       const resets = contadores.filter((c) => c.estados.includes('reset')).length;
 
+      const tareas = planificador.estado();
+      fusionarUltimasEjecuciones(tareas, await obtenerUltimasPorTarea());
+
       res.json({
         generadoEn: new Date().toISOString(),
         version: config.appVersion,
@@ -173,7 +178,7 @@ router.get(
           resets,
         },
         contadores,
-        tareas: planificador.estado(),
+        tareas,
         scheduler: {
           enabled: config.schedulerEnabled,
           timezone: config.schedulerTimezone,
@@ -181,6 +186,33 @@ router.get(
       });
     } catch (err) {
       logger.error({ err }, 'Estado sistema error');
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  },
+);
+
+router.get(
+  '/admin/tareas/:nombre/ejecuciones/ultima',
+  authMiddleware,
+  requireRole('directiva', 'admin'),
+  async (req: Request, res: Response) => {
+    try {
+      const nombre = req.params.nombre;
+      const existe = planificador.tareas().some((t) => t.nombre === nombre);
+      if (!existe) {
+        res.status(404).json({ error: 'Tarea no encontrada' });
+        return;
+      }
+
+      const ejecucion = await obtenerUltimaEjecucion(nombre);
+      if (!ejecucion) {
+        res.status(404).json({ error: 'No hay ejecuciones registradas para esta tarea' });
+        return;
+      }
+
+      res.json(ejecucion);
+    } catch (err) {
+      logger.error({ err, tarea: req.params.nombre }, 'Última ejecución tarea error');
       res.status(500).json({ error: 'Error interno del servidor' });
     }
   },
