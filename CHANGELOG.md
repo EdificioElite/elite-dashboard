@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.38.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.37.0...v1.38.0) (2026-12-15)
+
+
+### Features
+
+* guard de 60 h y reintentos acotados en Datadis ([#302](https://github.com/EdificioElite/elite-dashboard/issues/302)) ([95ee153](https://github.com/EdificioElite/elite-dashboard/commit/95ee153fce8235b26ab0f13d3adc3f9d26ea6940))
+* log de ejecuciones de tareas programadas ([#300](https://github.com/EdificioElite/elite-dashboard/issues/300)) ([8dca7d1](https://github.com/EdificioElite/elite-dashboard/commit/8dca7d1d61d55c3b428eb159c4da66f28ccedbe8))
+* quita el enlace a documentación del menú de usuario ([#303](https://github.com/EdificioElite/elite-dashboard/issues/303)) ([39b8e8f](https://github.com/EdificioElite/elite-dashboard/commit/39b8e8fa17600045cbe131044d8580cb0ccc0f91))
+
 ## [1.37.0](https://github.com/EdificioElite/elite-dashboard/compare/v1.36.0...v1.37.0) (2026-12-15)
 
 
