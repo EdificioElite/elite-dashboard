@@ -1,6 +1,7 @@
 import { Planificador } from './scheduler';
 import { sincronizarConsumoElectrico } from './datadis';
 import { ejecutarFacturasEnHijo } from './facturasChild';
+import { procesarFacturacionAerotermia } from './facturacion/servicio';
 
 export interface TareasDeps {
   schedulerEnabled: boolean;
@@ -12,6 +13,7 @@ export interface TareasDeps {
   facturasEmailEnabled?: boolean;
   handlerDatadis?: () => Promise<void>;
   handlerFacturas?: () => Promise<void>;
+  handlerFacturacion?: () => Promise<void>;
 }
 
 /**
@@ -39,4 +41,17 @@ export function registrarTareas(planificador: Planificador, deps: TareasDeps): v
       handler: deps.handlerFacturas ?? ejecutarFacturasEnHijo,
     });
   }
+
+  // La tarea de facturación no depende de credenciales de Datadis ni IMAP:
+  // si falta configuración/Drive, el propio handler falla y queda visible en
+  // `/admin/estado` sin tumbar la API.
+  planificador.registrarTarea({
+    nombre: 'facturacion-aerotermia',
+    expresion: '0 8 * * *',
+    handler:
+      deps.handlerFacturacion ??
+      (async () => {
+        await procesarFacturacionAerotermia();
+      }),
+  });
 }

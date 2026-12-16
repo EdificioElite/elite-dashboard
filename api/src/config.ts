@@ -1,10 +1,23 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+export type FacturacionFuenteRecibos = 'legacy' | 'nueva';
+
+function validarFuenteRecibosFacturacion(): FacturacionFuenteRecibos {
+  const fuente = process.env.FACTURACION_FUENTE_RECIBOS || 'legacy';
+  if (fuente !== 'legacy' && fuente !== 'nueva') {
+    throw new Error(
+      `FACTURACION_FUENTE_RECIBOS inválido: "${fuente}". Valores permitidos: legacy, nueva.`,
+    );
+  }
+  return fuente;
+}
+
 // Fallo duro en producción si JWT_SECRET no está bien configurado.
 // Se llama explícitamente al arrancar la API (index.ts), NO al importar
 // el módulo, para no romper otros consumidores (p. ej. migrate.ts).
 export function validateConfig(): void {
+  validarFuenteRecibosFacturacion();
   if (process.env.NODE_ENV !== 'production') return;
 
   const secret = process.env.JWT_SECRET;
@@ -87,6 +100,11 @@ export const config = {
   facturasParserFallback: process.env.FACTURAS_PARSER_FALLBACK || 'none',
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   facturasEmailEnabled: process.env.FACTURAS_EMAIL_ENABLED !== 'false',
+  facturacionFuenteRecibos: (process.env.FACTURACION_FUENTE_RECIBOS ||
+    'legacy') as FacturacionFuenteRecibos,
+  facturacionAdminEmail:
+    process.env.FACTURACION_ADMIN_EMAIL || process.env.ADMIN_EMAIL || '',
+  facturacionAdminCc: process.env.FACTURACION_ADMIN_CC || '',
   contadoresIngestUser: process.env.CONTADORES_INGEST_USER || '',
   contadoresIngestPassword: process.env.CONTADORES_INGEST_PASSWORD || '',
   contadoresUptimeUrl: process.env.CONTADORES_UPTIME_URL || '',

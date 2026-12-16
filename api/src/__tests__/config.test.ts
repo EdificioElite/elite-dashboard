@@ -183,3 +183,63 @@ describe('config IMAP', () => {
     expect(config.facturasParserFallback).toBe('iberdrola');
   });
 });
+
+describe('config de facturación de aerotermia', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubEnv('FACTURACION_FUENTE_RECIBOS', undefined);
+    vi.stubEnv('FACTURACION_ADMIN_EMAIL', undefined);
+    vi.stubEnv('FACTURACION_ADMIN_CC', undefined);
+    vi.stubEnv('ADMIN_EMAIL', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('usa legacy por defecto y sin destinatario administrativo', async () => {
+    const { config } = await import('../config');
+    expect(config.facturacionFuenteRecibos).toBe('legacy');
+    expect(config.facturacionAdminEmail).toBe('');
+    expect(config.facturacionAdminCc).toBe('');
+  });
+
+  it('lee fuente nueva, admin email y cc desde variables propias', async () => {
+    vi.stubEnv('FACTURACION_FUENTE_RECIBOS', 'nueva');
+    vi.stubEnv('FACTURACION_ADMIN_EMAIL', 'facturacion@example.com');
+    vi.stubEnv('FACTURACION_ADMIN_CC', 'cc@example.com');
+    const { config } = await import('../config');
+    expect(config.facturacionFuenteRecibos).toBe('nueva');
+    expect(config.facturacionAdminEmail).toBe('facturacion@example.com');
+    expect(config.facturacionAdminCc).toBe('cc@example.com');
+  });
+
+  it('usa ADMIN_EMAIL como fallback del destinatario administrativo', async () => {
+    vi.stubEnv('ADMIN_EMAIL', 'admin@example.com');
+    const { config } = await import('../config');
+    expect(config.facturacionAdminEmail).toBe('admin@example.com');
+  });
+
+  it('prioriza FACTURACION_ADMIN_EMAIL sobre ADMIN_EMAIL', async () => {
+    vi.stubEnv('ADMIN_EMAIL', 'admin@example.com');
+    vi.stubEnv('FACTURACION_ADMIN_EMAIL', 'facturacion@example.com');
+    const { config } = await import('../config');
+    expect(config.facturacionAdminEmail).toBe('facturacion@example.com');
+  });
+
+  it('falla en validateConfig si FACTURACION_FUENTE_RECIBOS no es legacy ni nueva', async () => {
+    vi.stubEnv('FACTURACION_FUENTE_RECIBOS', 'otra');
+    const { validateConfig } = await import('../config');
+    expect(() => validateConfig()).toThrow(/FACTURACION_FUENTE_RECIBOS/);
+  });
+
+  it('acepta legacy y nueva en validateConfig', async () => {
+    const modulo = await import('../config');
+    expect(() => modulo.validateConfig()).not.toThrow();
+    vi.stubEnv('FACTURACION_FUENTE_RECIBOS', 'nueva');
+    vi.resetModules();
+    const recargado = await import('../config');
+    expect(() => recargado.validateConfig()).not.toThrow();
+  });
+});
