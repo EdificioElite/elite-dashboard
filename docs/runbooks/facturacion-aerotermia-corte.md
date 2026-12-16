@@ -43,10 +43,13 @@ Antes de empezar, confirmar en producción:
 3. La API arranca con `FACTURACION_FUENTE_RECIBOS=legacy` (valor por defecto)
    y `/api/health` responde correctamente.
 4. SMTP y Google Drive funcionan en producción (`GOOGLE_*` y variables SMTP ya
-   existentes) y el destinatario administrativo está configurado
-   (`FACTURACION_ADMIN_EMAIL` con caída a `ADMIN_EMAIL`, o
-   `FACTURACION_ADMIN_CC`; se comprueba en
-   `GET /api/admin/facturacion/config` sin imprimir valores).
+   existentes) y el destinatario administrativo está configurado en las
+   **variables de entorno del stack `elitedashboard` en Portainer**:
+   `FACTURACION_ADMIN_EMAIL` con caída a `ADMIN_EMAIL` (destinatario principal)
+   y, opcionalmente, `FACTURACION_ADMIN_CC` (copia y `Reply-To` preferente).
+   No se comprueba en `GET /api/admin/facturacion/config`: ese endpoint solo
+   devuelve la configuración de base de datos y la línea asociada. Revisar las
+   variables en Portainer sin imprimir valores.
 5. La tarea `facturacion-aerotermia` aparece en `/admin/estado` y ejecuta sin
    errores técnicos de Drive/SMTP.
 
@@ -384,7 +387,10 @@ Comprobar en ese momento:
 Cuando llegue la **primera factura posterior al corte**, verificar que la tarea
 la ha calculado y emitido, que los correos elegibles se han enviado y que
 **ningún recibo elegible con `calculado_en` posterior a `CORTE` queda en
-`omitido` ni en `no_aplica`** (debe devolver 0 filas):
+`omitido` ni en `no_aplica`** (debe devolver 0 filas). La consulta incluye
+`no_aplica` a propósito: un recibo elegible (`email IS NOT NULL` y
+`enviar_email = true`) en un periodo calculado con el envío activo nunca debería
+quedar como no aplicable; si aparece, es una anomalía que hay que revisar:
 
 ```sql
 SELECT p.id, p.numero_factura_electrica, r.id_factura, r.piso, r.email_estado
@@ -409,10 +415,12 @@ SELECT p.id, p.numero_factura_electrica, p.admin_email_estado, p.admin_email_err
    AND p.admin_email_estado IN ('omitido', 'no_aplica');
 ```
 
-Debe devolver 0 filas si hay destinatario administrativo configurado. Se
-pueden reintentar envíos fallidos (`pendiente`/`error`) desde
-`/admin/facturacion` con **Reintentar envíos fallidos**; nunca se reintentan
-`omitido` ni `no_aplica`.
+Debe devolver 0 filas si hay destinatario administrativo configurado (variable
+`FACTURACION_ADMIN_EMAIL` o `ADMIN_EMAIL` en el stack de Portainer; ver
+apartado 0). Si no hay destinatario administrativo configurado, `no_aplica` es
+el estado esperado y no hay que corregirlo. Se pueden reintentar envíos fallidos
+(`pendiente`/`error`) desde `/admin/facturacion` con **Reintentar envíos
+fallidos**; nunca se reintentan `omitido` ni `no_aplica`.
 
 ## 6. Reemisión y protección frente a n8n (recordatorio)
 
