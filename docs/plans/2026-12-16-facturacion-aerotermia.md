@@ -105,6 +105,7 @@ git commit -m "feat(api): añade cálculo puro de facturación de aerotermia"
   - `cargarFacturasHistoricas(): Promise<FacturaHistorica[]>` (solo `SELECT` a `facturas`)
   - `cargarFacturaelectricaHistorica(): Promise<FacturaElectricaHistorica[]>` (solo `SELECT` a `facturaelectrica` y `facturas_suministro` para cobertura/consumo)
   - `facturaYaFacturadaPorN8n(numeroFactura:string): Promise<boolean>` (`SELECT EXISTS` en `facturaelectrica` por `id = $1 AND facturada = true`)
+  - Las consultas admin de Task 6 exponen `enviadoPorN8n` para que la UI decida el aviso de reemisión y muestre `'enviado por n8n'` como información neutral.
 
 - [ ] **Step 1: Escribir tests con `query` mockeado**
 
@@ -288,11 +289,11 @@ git commit -m "feat(api): crea tablas y configuración de facturación"
   - `marcarPeriodoEmitido(periodoId:string): Promise<void>`
   - `marcarPeriodoErrorEmision(periodoId:string, error:string): Promise<void>`
   - `marcarCorreosOmitidosPeriodo(periodoId:string, adminConfigurado:boolean): Promise<void>`
-  - Tipos `PeriodoGuardado`, `ReciboGuardado`, `IncidenciaFacturacion`, `ResumenFacturacionAdmin`, `DetalleFacturacionAdmin`, `ResumenFacturacionEstado`.
+  - Tipos `PeriodoGuardado`, `ReciboGuardado`, `IncidenciaFacturacion`, `ResumenFacturacionAdmin`, `DetalleFacturacionAdmin`, `ResumenFacturacionEstado`; los dos de admin incluyen `enviadoPorN8n:boolean` calculado con `EXISTS (SELECT 1 FROM facturaelectrica WHERE id = p.numero_factura_electrica AND facturada = true)`.
 
 - [ ] **Step 1: Escribir tests con `query`/`pool` mockeados**
 
-Cubrir: `guardarPeriodoCalculado` abre transacción, inserta periodo+recibos, borra incidencia y hace rollback en error; `ON CONFLICT`/unique no sobrescribe periodo existente; `guardarIncidencia` es upsert; listados admin incluyen facturas elegibles con su estado (`pendiente`/`calculado`/`emitido`/`error`) e incidencias; `marcarCorreosOmitidosPeriodo` deja `omitido` en recibos elegibles y en resumen admin solo si `adminConfigurado`, `no_aplica` en no elegibles; `marcarPeriodoErrorEmision` no cambia recibos ni importes.
+Cubrir: `guardarPeriodoCalculado` abre transacción, inserta periodo+recibos, borra incidencia y hace rollback en error; `ON CONFLICT`/unique no sobrescribe periodo existente; `guardarIncidencia` es upsert; listados admin incluyen facturas elegibles con su estado (`pendiente`/`calculado`/`emitido`/`error`), incidencias y `enviadoPorN8n` (true/false según `facturaelectrica.facturada`); `marcarCorreosOmitidosPeriodo` deja `omitido` en recibos elegibles y en resumen admin solo si `adminConfigurado`, `no_aplica` en no elegibles; `marcarPeriodoErrorEmision` no cambia recibos ni importes.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
@@ -841,12 +842,12 @@ git commit -m "feat(api): añade persistencia de correos y reemisión"
 
 **Interfaces:**
 - Consumes: Task 19/20/2 (`facturaYaFacturadaPorN8n`).
-- Produces: `emitirPeriodo` envía correos si `envioEmailActivo=true` y la factura no consta `facturada=true` en `facturaelectrica`, respetando `enviar_email`, `maxIntentosEmail`, `email_estado` y `admin_email_estado`; reintenta `pendiente`/`error` (también de periodos `emitido`); nunca reenvía `enviado`/`omitido`/`no_aplica`; `procesarFacturacionAerotermia` procesa esos reintentos.
+- Produces: `emitirPeriodo(periodoId:string, deps?:DepsEmision, opciones?:{forzarEnvioN8n?:boolean}): Promise<{ok:boolean; error?:string}>`; envía correos si `envioEmailActivo=true` y la factura no consta `facturada=true` en `facturaelectrica` (salvo `opciones.forzarEnvioN8n=true`, usado solo por reemisión explícita con reenvío), respetando `enviar_email`, `maxIntentosEmail`, `email_estado` y `admin_email_estado`; reintenta `pendiente`/`error` (también de periodos `emitido`); nunca reenvía `enviado`/`omitido`/`no_aplica`; `procesarFacturacionAerotermia` procesa esos reintentos.
 
 - [ ] **Step 1: Escribir tests (incluye P5 y R1.a)**
 
 - Con `envioEmailActivo=true`: envía a elegibles y resumen admin, actualiza `enviado`/`error` e intentos; un fallo no revierte PDFs; reintento de `error` hasta `maxIntentosEmail`; `omitido`/`enviado` no se reenvían.
-- **R1.a:** con `envioEmailActivo=true` y `facturaelectrica.facturada=true` para ese `numero_factura_electrica`, no se llama a SMTP y los recibos elegibles y el resumen admin quedan en `omitido` con `email_error`/`admin_email_error` = `'enviado por n8n'`. Con `facturada=false` o sin fila en `facturaelectrica`, sí se envía.
+- **R1.a:** con `envioEmailActivo=true` y `facturaelectrica.facturada=true` para ese `numero_factura_electrica`, no se llama a SMTP y los recibos elegibles y el resumen admin quedan en `omitido` con `email_error`/`admin_email_error` = `'enviado por n8n'`. Con `facturada=false` o sin fila en `facturaelectrica`, sí se envía. Con `opciones.forzarEnvioN8n=true` y `facturada=true` se envía (se prueba desde reemisión en Task 22).
 - **Test de extremo a extremo del orquestador (P5):** simular un histórico generado con `envioEmailActivo=false` (recibos y resumen admin en `omitido`), cambiar la configuración a `true`, ejecutar `procesarFacturacionAerotermia` y comprobar que `correos`/SMTP recibe **0 llamadas** para esos periodos. Después crear un periodo nuevo con `true` y comprobar que sí se envía.
 - `reenviar_email=false` en reemisión no reenvía; probar en Task 22.
 
@@ -887,6 +888,7 @@ git commit -m "feat(api): envía y reintenta correos de facturación"
 - Recalcula con config, `vecinos`, `contadores` y factura de suministro vigentes; actualiza snapshot/recibos en sitio; usa versión determinista `_v<reemisiones+1>`; si existe archivo de versión de un intento fallido, lo reutiliza/actualiza; después de transacción borra antiguos best-effort.
 - Fallo de validación o Drive deja intactos periodo, recibos y archivos anteriores, guarda `reemision_error` y `reemision_pendiente=false`.
 - Con `reenviar_email=false` un recibo `enviado` sigue `enviado`; con `true` y envío activo reencola elegibles y resumen; con envío inactivo no llama a SMTP.
+- Si la factura está `facturada=true` en `facturaelectrica`, `reenviar_email=true` con envío activo **se salta la protección** (`emitirPeriodo` con `forzarEnvioN8n=true`) y envía el recibo corregido; con `reenviar_email=false` no envía y conserva el historial. Se prueba que la autorización de reenvío queda en la previsualización/auditoría.
 - Métrica `facturacionReemisionesTotal{outcome}` ok/error.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
@@ -925,11 +927,11 @@ git commit -m "feat(api): implementa reemisión manual de facturación"
   - `PUT /api/admin/facturacion/config` permite ya `envioEmailActivo` (validado, auditado).
   - `POST /api/admin/facturacion/periodos/:id/reintentar-envios` (admin; exige envío activo; audita y encola tarea).
   - `POST /api/admin/facturacion/periodos/:id/reemitir` (admin; `{motivo?, reenviar_email?}`; audita `facturacion.reemitir`; marca pendiente y encola tarea; 409 si estado inválido o ya pendiente; si lock ocupado la respuesta/UI indica que se procesará en la próxima ejecución).
-  - UI admin: interruptor de correo editable con aviso visible; botones **Reemitir** (modal motivo + checkbox reenvío desactivado) y **Reintentar envíos fallidos**; muestra reemisión pendiente/error.
+  - UI admin: interruptor de correo editable con aviso visible; botones **Reemitir** (modal motivo + checkbox reenvío desactivado) y **Reintentar envíos fallidos**; muestra reemisión pendiente/error. Si el periodo tiene `enviado_por_n8n=true` y se marca reenviar, el modal avisa antes de confirmar: «Este periodo lo envió n8n; se mandará un recibo corregido». `email_error = 'enviado por n8n'` se pinta como información neutral (no como error/rojo).
 
 - [ ] **Step 1: Actualizar tests de API y UI**
 
-API: permitir `envioEmailActivo` true/false y auditar; retry 409 si envío desactivado, audita/encola; reemitir valida body, estados/pendiente, audita/encola, mensaje lock ocupado; permisos. UI: directiva no ve acciones de escritura; admin guarda toggle; modal reemitir llama endpoint con payload y checkbox; reintentar envíos; estados de reemisión pendiente/error visibles.
+API: permitir `envioEmailActivo` true/false y auditar; retry 409 si envío desactivado, audita/encola; reemitir valida body, estados/pendiente, audita/encola, mensaje lock ocupado; permisos. UI: directiva no ve acciones de escritura; admin guarda toggle; modal reemitir llama endpoint con payload y checkbox; cuando `enviado_por_n8n=true` y se marca reenviar muestra el aviso; `email_error='enviado por n8n'` se muestra como texto informativo sin clase de error; reintentar envíos; estados de reemisión pendiente/error visibles.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 

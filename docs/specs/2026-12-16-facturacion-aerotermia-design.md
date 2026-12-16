@@ -693,7 +693,12 @@ se ponía `facturada = false`.
      resumen de administrador, de modo que la fase de correos los envía con
      los PDFs/Excel nuevos. Nunca reenvía a quien no tenga `enviar_email` o
      email. Con el envío desactivado, `reenviar_email = true` no llama a SMTP y
-     deja los correos en `omitido`/sin enviar, avisando en la UI.
+     deja los correos en `omitido`/sin enviar, avisando en la UI. Si el periodo
+     corresponde a una factura ya `facturada = true` en `facturaelectrica`,
+     `reenviar_email = true` **se salta la protección frente a n8n** porque es
+     un reenvío corregido explícito y auditado; la UI lo avisa antes de
+     confirmar («Este periodo lo envió n8n; se mandará un recibo corregido»).
+     Con `reenviar_email = false` no se envía y se conserva el historial.
 - **Trazabilidad:** auditoría con motivo, antes/después resumido y bandera de
   reenvío; métrica `dashboard_facturacion_reemisiones_total{outcome}`
   (`ok`/`error`); log con periodo y motivo. El periodo conserva el número de
@@ -756,13 +761,16 @@ se ponía `facturada = false`.
 - El envío se controla con `envio_email_activo` de `facturacion_config`,
   inicialmente `false`. Con `false` no se llama a SMTP en ningún caso; los
   recibos con destinatario quedan en `email_estado = 'omitido'`.
-- **Protección frente a n8n:** antes de enviar los correos de un periodo, si su
-  `numero_factura_electrica` existe en `facturaelectrica` con
-  `facturada = true`, se marca como `omitido` (con
+- **Protección frente a n8n:** en la emisión normal, antes de enviar los
+  correos de un periodo, si su `numero_factura_electrica` existe en
+  `facturaelectrica` con `facturada = true`, se marca como `omitido` (con
   `email_error = 'enviado por n8n'`/`admin_email_error = 'enviado por n8n'`)
   **aunque `envio_email_activo` esté activo**. Así una factura que n8n ya
   envió no puede volver a salir si su incidencia se resuelve después del corte.
   Es una lectura temporal de la tabla legacy; se eliminará cuando n8n se retire.
+  La única excepción es una **reemisión manual con `reenviar_email=true`**:
+  es una acción explícita y auditada del admin que se salta esta protección
+  (§10.6).
 - Cuando está activo, el envío es por recibo (y un resumen por periodo al
   administrador) y registra `enviado`/`error` con fecha, intentos y error; un
   fallo en un destinatario no revierte los PDFs ni los demás recibos. No se
@@ -846,6 +854,11 @@ personales sensibles.
     ejecución manual y al **Reintentar envíos fallidos**. En periodos
     `emitido`/`error` hay además **Reemitir** (§10.6) con motivo y casilla de
     reenvío de correos; si hay reemisión pendiente se muestra su estado.
+    `email_error = 'enviado por n8n'` se muestra como **información neutral**
+    (no como error en rojo); la API expone `enviado_por_n8n` en el periodo y el
+    modal de reemisión avisa antes de confirmar si el periodo lo envió n8n y se
+    marca reenviar. En este punto de la fase 2 el interruptor de correo se
+    muestra como no editable/pendiente de la fase 3.
 - En `/admin/estado` se añade una sección/tarjeta de **Facturación
   aerotermia** con el resumen (última ejecución, periodos pendientes/emitidos/
   bloqueados, errores recientes, indicador de envío de correos
