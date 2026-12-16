@@ -429,6 +429,20 @@ describe('facturación: reemisión repositorio', () => {
     expect(llamadasInsert).toHaveLength(3);
     for (const [sql] of llamadasInsert) {
       expect(sql).toContain('ON CONFLICT (periodo_id, piso) DO UPDATE');
+      const columnas = sql
+        .slice(sql.indexOf('(') + 1, sql.indexOf(')'))
+        .split(',')
+        .map((columna) => columna.trim());
+      const valores = sql
+        .slice(sql.indexOf('VALUES') + 'VALUES'.length, sql.indexOf('ON CONFLICT'))
+        .trim()
+        .replace(/^\(/, '')
+        .replace(/\)$/, '')
+        .split(',')
+        .map((valor) => valor.trim());
+      expect(columnas).toHaveLength(32);
+      expect(valores).toHaveLength(columnas.length);
+      expect(valores.at(-1)).toBe('$32');
       const parteUpdate = sql.split('ON CONFLICT')[1];
       expect(parteUpdate).not.toContain('email_estado =');
       expect(parteUpdate).not.toContain('email_intentos =');
