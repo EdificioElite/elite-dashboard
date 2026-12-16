@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import Icon from '../components/Icon';
 import LogEjecucionModal from '../components/LogEjecucionModal';
@@ -28,6 +29,39 @@ interface EstadoTarea {
   ultimoOutcome: 'success' | 'error' | 'skipped' | null;
   enCurso: boolean;
   ultimoError: string | null;
+}
+
+interface ResumenFacturacion {
+  totalFacturas: number;
+  pendientes: number;
+  bloqueados: number;
+  calculados: number;
+  emitidos: number;
+  errores: number;
+  reemisionesPendientes: number;
+  emailsPendientes: number;
+  emailsError: number;
+  envioEmailActivo: boolean;
+}
+
+function esResumenFacturacion(data: unknown): data is ResumenFacturacion {
+  if (!data || typeof data !== 'object') return false;
+  const r = data as Record<string, unknown>;
+  const numeros = [
+    'totalFacturas',
+    'pendientes',
+    'bloqueados',
+    'calculados',
+    'emitidos',
+    'errores',
+    'reemisionesPendientes',
+    'emailsPendientes',
+    'emailsError',
+  ];
+  return (
+    numeros.every((campo) => typeof r[campo] === 'number') &&
+    typeof r.envioEmailActivo === 'boolean'
+  );
 }
 
 interface EstadoResponse {
@@ -171,6 +205,8 @@ export default function EstadoPage() {
   const [error, setError] = useState<string | null>(null);
   const [ejecutando, setEjecutando] = useState<string | null>(null);
   const [tareaLog, setTareaLog] = useState<string | null>(null);
+  const [resumenFacturacion, setResumenFacturacion] = useState<ResumenFacturacion | null>(null);
+  const [errorFacturacion, setErrorFacturacion] = useState<string | null>(null);
   const { user } = useAuthStore();
   const puedeEjecutar = user ? canManage(user.role) : false;
 
@@ -188,6 +224,21 @@ export default function EstadoPage() {
     }
   }, []);
 
+  const cargarResumenFacturacion = useCallback(async () => {
+    try {
+      const data = await apiFetch<ResumenFacturacion>('/admin/facturacion/resumen');
+      if (!esResumenFacturacion(data)) {
+        throw new Error('Respuesta inválida del resumen de facturación');
+      }
+      setResumenFacturacion(data);
+      setErrorFacturacion(null);
+    } catch (err: any) {
+      setErrorFacturacion(
+        err?.message || 'No se pudo cargar el resumen de facturación',
+      );
+    }
+  }, []);
+
   const ejecutar = async (nombre: string) => {
     setEjecutando(nombre);
     try {
@@ -195,6 +246,7 @@ export default function EstadoPage() {
         method: 'POST',
       });
       await cargar();
+      await cargarResumenFacturacion();
     } catch (err: any) {
       setError(err?.message || 'No se pudo lanzar la tarea');
     } finally {
@@ -204,9 +256,13 @@ export default function EstadoPage() {
 
   useEffect(() => {
     cargar();
-    const intervalo = setInterval(cargar, 60_000);
+    cargarResumenFacturacion();
+    const intervalo = setInterval(() => {
+      cargar();
+      cargarResumenFacturacion();
+    }, 60_000);
     return () => clearInterval(intervalo);
-  }, [cargar]);
+  }, [cargar, cargarResumenFacturacion]);
 
   if (loading) {
     return (
@@ -233,7 +289,14 @@ export default function EstadoPage() {
               <Icon name="activity" size={14} />
               Abrir Grafana
             </a>
-            <button onClick={cargar} disabled={refrescando} className="btn btn-primary">
+            <button
+              onClick={() => {
+                cargar();
+                cargarResumenFacturacion();
+              }}
+              disabled={refrescando}
+              className="btn btn-primary"
+            >
               <Icon name="clock" size={14} />
               {refrescando ? 'Actualizando...' : 'Actualizar'}
             </button>
@@ -267,6 +330,59 @@ export default function EstadoPage() {
               <Tarjeta label="Desactualizados" value={foto.resumen.desactualizados} icon="clock" color="var(--accent)" />
               <Tarjeta label="Resets" value={foto.resumen.resets} icon="activity" color="#b45309" />
             </div>
+
+            <section aria-labelledby="facturacion-aerotermia-title" className="glass p-[26px]">
+              <div className="flex items-center gap-3 mb-5 flex-wrap">
+                <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--sage)' }}>
+                  <Icon name="dollar" size={14} className="text-cream" />
+                </div>
+                <h2 id="facturacion-aerotermia-title" className="eyebrow">Facturación aerotermia</h2>
+                <Link to="/admin/facturacion" className="ml-auto btn">
+                  <Icon name="chart" size={14} />
+                  Ver facturación
+                </Link>
+              </div>
+
+              {errorFacturacion ? (
+                <p role="alert" className="text-sm text-cocoa/70">{errorFacturacion}</p>
+              ) : !resumenFacturacion ? (
+                <p className="text-sm text-cocoa/50">Cargando resumen de facturación…</p>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
+                    <span
+                      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold text-cream"
+                      style={{ background: resumenFacturacion.envioEmailActivo ? 'var(--sage)' : 'var(--soft)' }}
+                    >
+                      <Icon name="mail" size={12} className="text-cream" />
+                      Envío de correos {resumenFacturacion.envioEmailActivo ? 'activado' : 'desactivado'}
+                    </span>
+                    <span className="text-[11px] text-cocoa/40">
+                      Total facturas: {resumenFacturacion.totalFacturas}
+                      {resumenFacturacion.reemisionesPendientes > 0 && ` · Reemisiones pendientes: ${resumenFacturacion.reemisionesPendientes}`}
+                      {` · Correos pendientes: ${resumenFacturacion.emailsPendientes}`}
+                      {resumenFacturacion.emailsError > 0 && ` · Correos con error: ${resumenFacturacion.emailsError}`}
+                    </span>
+                  </div>
+                  <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-[12px]">
+                    {([
+                      ['Pendientes', resumenFacturacion.pendientes],
+                      ['Calculados', resumenFacturacion.calculados],
+                      ['Emitidos', resumenFacturacion.emitidos],
+                      ['Bloqueados', resumenFacturacion.bloqueados],
+                      ['Errores', resumenFacturacion.errores],
+                    ] as Array<[string, number]>).map(([label, valor]) => (
+                      <div key={label} className="rounded-xl border border-cocoa/10 p-[12px]">
+                        <dt className="text-[11px] font-medium uppercase tracking-wider text-cocoa/40">{label}</dt>
+                        <dd className="mt-1 font-display text-[24px] font-medium leading-none text-cocoa" style={{ letterSpacing: '-0.02em' }}>
+                          {valor}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </>
+              )}
+            </section>
 
             <div className="glass p-[26px]">
               <div className="flex items-center gap-3 mb-5">

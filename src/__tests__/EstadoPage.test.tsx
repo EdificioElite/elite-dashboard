@@ -8,6 +8,20 @@ import EstadoPage from '../pages/EstadoPage';
 
 vi.mock('../api/client', () => ({ apiFetch: vi.fn() }));
 
+const resumenFacturacion = (over: any = {}) => ({
+  totalFacturas: 10,
+  pendientes: 11,
+  bloqueados: 22,
+  calculados: 33,
+  emitidos: 44,
+  errores: 55,
+  reemisionesPendientes: 0,
+  emailsPendientes: 1,
+  emailsError: 0,
+  envioEmailActivo: true,
+  ...over,
+});
+
 const foto = (over: any = {}) => ({
   generadoEn: new Date().toISOString(),
   version: '1.24.0',
@@ -166,5 +180,66 @@ describe('EstadoPage', () => {
     const fila = screen.getByText('datadis-consumo').closest('tr')!;
     const ok = within(fila).getByText('OK');
     expect(ok.tagName).not.toBe('BUTTON');
+  });
+
+  it('muestra la sección de facturación con contadores, envío de correos y enlace', async () => {
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).includes('/admin/facturacion/resumen')) {
+        return Promise.resolve(resumenFacturacion() as any);
+      }
+      return Promise.resolve(foto() as any);
+    });
+
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+
+    const seccion = await screen.findByRole('region', { name: /facturación aerotermia/i });
+    await waitFor(() => expect(within(seccion).getByText('44')).toBeInTheDocument());
+
+    expect(within(seccion).getByText('Pendientes')).toBeInTheDocument();
+    expect(within(seccion).getByText('11')).toBeInTheDocument();
+    expect(within(seccion).getByText('Calculados')).toBeInTheDocument();
+    expect(within(seccion).getByText('33')).toBeInTheDocument();
+    expect(within(seccion).getByText('Emitidos')).toBeInTheDocument();
+    expect(within(seccion).getByText('Bloqueados')).toBeInTheDocument();
+    expect(within(seccion).getByText('22')).toBeInTheDocument();
+    expect(within(seccion).getByText('Errores')).toBeInTheDocument();
+    expect(within(seccion).getByText('55')).toBeInTheDocument();
+    expect(within(seccion).getByText(/envío de correos activado/i)).toBeInTheDocument();
+
+    const enlace = within(seccion).getByRole('link', { name: /ver facturación/i });
+    expect(enlace).toHaveAttribute('href', '/admin/facturacion');
+  });
+
+  it('muestra el indicador de envío de correos desactivado', async () => {
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).includes('/admin/facturacion/resumen')) {
+        return Promise.resolve(resumenFacturacion({ envioEmailActivo: false }) as any);
+      }
+      return Promise.resolve(foto() as any);
+    });
+
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+
+    const seccion = await screen.findByRole('region', { name: /facturación aerotermia/i });
+    await waitFor(() =>
+      expect(within(seccion).getByText(/envío de correos desactivado/i)).toBeInTheDocument(),
+    );
+  });
+
+  it('sigue funcionando si falla el resumen de facturación', async () => {
+    vi.mocked(apiFetch).mockImplementation((url) => {
+      if (String(url).includes('/admin/facturacion/resumen')) {
+        return Promise.reject(new Error('Resumen no disponible'));
+      }
+      return Promise.resolve(foto() as any);
+    });
+
+    render(<MemoryRouter><EstadoPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole('heading', { name: /estado del sistema/i })).toBeInTheDocument());
+
+    const seccion = screen.getByRole('region', { name: /facturación aerotermia/i });
+    await waitFor(() => expect(within(seccion).getByRole('alert')).toHaveTextContent('Resumen no disponible'));
+    expect(screen.getByText('Con lectura reciente')).toBeInTheDocument();
+    expect(screen.getByText('1A')).toBeInTheDocument();
   });
 });
