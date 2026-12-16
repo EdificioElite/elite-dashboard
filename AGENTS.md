@@ -66,6 +66,7 @@ Todo endpoint nuevo (y todo evento de negocio relevante) debe ser observable:
 - El dashboard está versionado en `grafana/observabilidad.json`.
 - **Al añadir una métrica nueva hay que actualizar el JSON del dashboard** para incluirla (y reimportarlo en Grafana).
 - Fuera de este repo, Alloy scrapea `/metrics` (config en `elite-portainer-compose/monitoring/config/config.alloy`, targets `dashboard-api` y `dashboard-api-dev` con label `env`).
+- Las reglas de alerting de Grafana se provisionan desde `EdificioElite/portainer-compose` (`monitoring/provisioning/alerting`), no se versionan en este repo.
 
 ## Base de datos
 
@@ -74,6 +75,7 @@ Todo endpoint nuevo (y todo evento de negocio relevante) debe ser observable:
 - `migrate.ts` trackea las migraciones aplicadas en la tabla `schema_migrations` y solo aplica las pendientes. En producción la tabla es propiedad de `n8nuser`; el rol `migrator` tiene `ALL` sobre ella.
 - **Las tablas de n8n (`contadores`, `consumos`, `facturas`, `facturaelectrica`, `emailsprocesadosn8n`) son de otro servicio.** El dashboard no modifica su esquema; las lee y, en `contadores`, escribe la ingesta del datalogger (`POST /api/contadores`, migracion `012`), que solo tiene `INSERT`/`UPDATE`. `consumos` y `emailsprocesadosn8n` no se consultan desde el dashboard. `vecinos` es propiedad del dashboard y n8n solo la lee.
 - La ingesta de contadores requiere `CONTADORES_INGEST_USER` y `CONTADORES_INGEST_PASSWORD` en el entorno (obligatorias en produccion: la API no arranca sin ellas). `CONTADORES_UPTIME_URL` es opcional; si esta vacia no se envia heartbeat.
+- Facturacion de aerotermia: `FACTURACION_FUENTE_RECIBOS` (`legacy` por defecto, o `nueva` para leer los recibos de las tablas nuevas `facturacion_*`; un valor invalido impide arrancar la API). `FACTURACION_ADMIN_EMAIL` (cae a `ADMIN_EMAIL` si esta vacia) y `FACTURACION_ADMIN_CC` definen los destinatarios del resumen de administracion; ambas son opcionales.
 - La tabla `vecinos` es propiedad del dashboard. `n8nuser` solo tiene lectura sobre ella (relacion de solo lectura ya existente, no se modifica).
 - El dashboard es propietario de las tablas `usuarios`, `vecinos`, `email_tokens`, `juntas`, `refresh_tokens` y `tareas_ejecuciones`.
 - Los cambios de permisos (GRANTs) van en las migraciones — los aplica el init-container con los roles `migrator` / `migrator_dev`.

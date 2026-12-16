@@ -19,6 +19,11 @@ import {
   facturasSuministrosDescargasTotal,
   adminReglasTotal,
   tareasEjecucionesTotal,
+  facturacionPeriodosTotal,
+  facturacionIncidenciasTotal,
+  facturacionRecibosTotal,
+  facturacionReemisionesTotal,
+  facturacionConfigTotal,
   exportarContadoresFacturas,
   aplicarContadoresFacturas,
 } from '../lib/metrics';
@@ -121,6 +126,33 @@ describe('metrics', () => {
     const acciones = (await adminReglasTotal.get()).values;
     expect(acciones.find((v) => v.labels.action === 'crear')?.value).toBe(1);
     expect(acciones.find((v) => v.labels.action === 'editar')?.value).toBe(1);
+  });
+
+  it('expone las métricas de facturación de aerotermia', async () => {
+    facturacionPeriodosTotal.inc({ outcome: 'emitido' });
+    facturacionPeriodosTotal.inc({ outcome: 'error' });
+    facturacionIncidenciasTotal.inc({ codigo: 'sin_lecturas' });
+    facturacionRecibosTotal.inc({ outcome: 'pdf' });
+    facturacionRecibosTotal.inc({ outcome: 'email_omitido' }, 2);
+    facturacionReemisionesTotal.inc({ outcome: 'error' });
+    facturacionConfigTotal.inc({ action: 'actualizar' });
+
+    const periodos = (await facturacionPeriodosTotal.get()).values;
+    expect(periodos.find((v) => v.labels.outcome === 'emitido')?.value).toBe(1);
+    expect(periodos.find((v) => v.labels.outcome === 'error')?.value).toBe(1);
+
+    const incidencias = (await facturacionIncidenciasTotal.get()).values;
+    expect(incidencias.find((v) => v.labels.codigo === 'sin_lecturas')?.value).toBe(1);
+
+    const recibos = (await facturacionRecibosTotal.get()).values;
+    expect(recibos.find((v) => v.labels.outcome === 'pdf')?.value).toBe(1);
+    expect(recibos.find((v) => v.labels.outcome === 'email_omitido')?.value).toBe(2);
+
+    const reemisiones = (await facturacionReemisionesTotal.get()).values;
+    expect(reemisiones.find((v) => v.labels.outcome === 'error')?.value).toBe(1);
+
+    const config = (await facturacionConfigTotal.get()).values;
+    expect(config.find((v) => v.labels.action === 'actualizar')?.value).toBe(1);
   });
 
   it('exporta los cuatro contadores de ingesta de facturas con sus labels', async () => {

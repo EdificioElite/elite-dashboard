@@ -11,7 +11,7 @@ Vecino -> Frontend React (Vercel) -> Cloudflare Tunnel -> API Express (docker-co
 - **Frontend:** React + Vite + TypeScript + Tailwind + Recharts, desplegado en Vercel
 - **Backend:** Express + TypeScript, dockerizado dentro del docker-compose del NUC
 - **Auth:** JWT access token (1h) + refresh token (30d, sesión deslizante)
-- **Datos:** PostgreSQL compartido con n8n. El dashboard lee `vecinos`, `contadores`, `facturas` y `facturaelectrica`; escribe `usuarios`, `vecinos` y `contadores` (ingesta del datalogger), y gestiona sus tablas propias (`email_tokens`, `juntas`, `refresh_tokens`, `tareas_ejecuciones`, `consumos_electricos` y `datadis_control`). `consumos` y `emailsprocesadosn8n` son tablas internas de n8n que el dashboard no consulta.
+- **Datos:** PostgreSQL compartido con n8n. El dashboard lee `vecinos`, `contadores`, `facturas` y `facturaelectrica`; escribe `usuarios`, `vecinos` y `contadores` (ingesta del datalogger), y gestiona sus tablas propias (`email_tokens`, `juntas`, `refresh_tokens`, `tareas_ejecuciones`, `consumos_electricos`, `datadis_control` y las de facturacion de aerotermia `facturacion_config`, `facturacion_periodos`, `facturacion_recibos` y `facturacion_incidencias`). `consumos` y `emailsprocesadosn8n` son tablas internas de n8n que el dashboard no consulta.
 
 ## Desarrollo local
 
