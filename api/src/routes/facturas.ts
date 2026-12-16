@@ -4,6 +4,11 @@ import { authMiddleware } from '../middleware/auth';
 import { logger } from '../lib/logger';
 import { getPDFStream } from '../lib/googleDrive';
 import { clientFromRequest, facturasDescargasTotal } from '../lib/metrics';
+import { config } from '../config';
+import {
+  listarFacturasPiso,
+  obtenerFacturaDescarga,
+} from '../lib/facturacion/lectura';
 
 const router = Router();
 
@@ -12,6 +17,11 @@ router.get('/facturas', authMiddleware, async (req: Request, res: Response) => {
     const pisoQuery = req.query.piso as string | undefined;
     const role = req.user!.role;
     const vecinoPiso = ((role === 'admin' || role === 'directiva') && pisoQuery) ? pisoQuery : req.user!.vecinoPiso;
+
+    if (config.facturacionFuenteRecibos === 'nueva') {
+      res.json(await listarFacturasPiso(vecinoPiso));
+      return;
+    }
 
     const result = await query(
       `SELECT
@@ -45,30 +55,46 @@ router.get('/facturas', authMiddleware, async (req: Request, res: Response) => {
 
 router.get('/facturas/:id_factura/descargar', authMiddleware, async (req: Request, res: Response) => {
   try {
-    const { id_factura } = req.params;
+    const id_factura = req.params.id_factura as string;
     const pisoQuery = req.query.piso as string | undefined;
     const role = req.user!.role;
     const vecinoPiso = ((role === 'admin' || role === 'directiva') && pisoQuery) ? pisoQuery : req.user!.vecinoPiso;
 
-    const result = await query(
-      'SELECT piso, drive_file_id FROM facturas WHERE id_factura = $1',
-      [id_factura]
-    );
+    let driveFileId: string | null;
 
-    if (result.rows.length === 0) {
-      res.status(404).json({ error: 'Factura no encontrada' });
-      return;
-    }
+    if (config.facturacionFuenteRecibos === 'nueva') {
+      const factura = await obtenerFacturaDescarga(id_factura, vecinoPiso ?? null, false);
+      if (!factura) {
+        res.status(404).json({ error: 'Factura no encontrada' });
+        return;
+      }
+      if (!factura.driveFileId) {
+        res.status(404).json({ error: 'Esta factura no tiene archivo adjunto' });
+        return;
+      }
+      driveFileId = factura.driveFileId;
+    } else {
+      const result = await query(
+        'SELECT piso, drive_file_id FROM facturas WHERE id_factura = $1',
+        [id_factura]
+      );
 
-    const factura = result.rows[0];
-    if (!vecinoPiso || factura.piso !== vecinoPiso) {
-      res.status(404).json({ error: 'Factura no encontrada' });
-      return;
-    }
+      if (result.rows.length === 0) {
+        res.status(404).json({ error: 'Factura no encontrada' });
+        return;
+      }
 
-    if (!factura.drive_file_id) {
-      res.status(404).json({ error: 'Esta factura no tiene archivo adjunto' });
-      return;
+      const factura = result.rows[0];
+      if (!vecinoPiso || factura.piso !== vecinoPiso) {
+        res.status(404).json({ error: 'Factura no encontrada' });
+        return;
+      }
+
+      if (!factura.drive_file_id) {
+        res.status(404).json({ error: 'Esta factura no tiene archivo adjunto' });
+        return;
+      }
+      driveFileId = factura.drive_file_id;
     }
 
     const fileName = `factura-${id_factura}.pdf`;
@@ -78,7 +104,7 @@ router.get('/facturas/:id_factura/descargar', authMiddleware, async (req: Reques
 
     facturasDescargasTotal.inc({ client: clientFromRequest(req), scope: 'user' });
 
-    const stream = await getPDFStream(factura.drive_file_id);
+    const stream = await getPDFStream(driveFileId!);
     stream.pipe(res);
   } catch (err) {
     logger.error(err, 'Download factura PDF error');

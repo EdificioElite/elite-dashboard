@@ -11,6 +11,8 @@ import { sendInviteEmail } from '../lib/email';
 import { clientFromRequest, adminUsersTotal, adminVecinosTotal, invitesTotal } from '../lib/metrics';
 import { registrarAuditoria, diffCampos } from '../lib/auditoria';
 import { Role } from '../lib/jwt';
+import { config } from '../config';
+import { listarFacturasVecinoAdmin } from '../lib/facturacion/lectura';
 
 const VALID_ROLES: Role[] = ['usuario', 'directiva', 'admin'];
 
@@ -460,7 +462,12 @@ router.post('/admin/invitar', authMiddleware, requireAdmin, rateLimit(100, 60 * 
 
 router.get('/admin/vecinos/:piso/facturas', authMiddleware, requireRole('directiva', 'admin'), async (req: Request, res: Response) => {
   try {
-    const { piso } = req.params;
+    const piso = req.params.piso as string;
+
+    if (config.facturacionFuenteRecibos === 'nueva') {
+      res.json(await listarFacturasVecinoAdmin(piso));
+      return;
+    }
 
     const result = await query(
       `SELECT
