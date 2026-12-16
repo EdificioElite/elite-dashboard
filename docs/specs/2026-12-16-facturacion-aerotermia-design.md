@@ -307,10 +307,12 @@ JOIN con periodos; índices por `periodo_id` y `email_estado` parcial.
 - `pendiente`: pendiente de envío con el envío activo.
 - `enviado` / `error`: resultado del intento.
 
-Un periodo generado con el envío desactivado queda con los destinatarios en
-`omitido`; activar después el interruptor **no** reenvía automáticamente el
-histórico ya emitido. Solo se envían periodos nuevos o reemitidos
-explícitamente.
+Un periodo generado con el envío desactivado queda con los destinatarios
+elegibles en `omitido` y con el resumen de administrador en `omitido` si hay
+destinatario administrativo configurado (`no_aplica` si no lo hay); nunca se
+dejan en `pendiente` para cuando se active. Activar después el interruptor
+**no** reenvía automáticamente el histórico ya emitido. Solo se envían
+periodos nuevos o reemitidos explícitamente.
 
 El correo resumen al administrador es **uno por periodo**, con el Excel adjunto;
 su estado vive en `facturacion_periodos.admin_email_*` (mismas transiciones que
@@ -362,17 +364,31 @@ generación de ficheros y envío, para poder probarlo sin Drive ni SMTP.
   impresas) y se aplica `desplazamiento_dias_periodo`:
   `fecha_inicio = periodo_inicio + n días`, `fecha_fin = periodo_fin + n días`.
 - Ventana de lecturas: intervalo `[fecha_inicio 00:00, fecha_fin 00:00]`
-  convertido explícitamente a `timestamptz` con `AT TIME ZONE 'Europe/Madrid'`
-  en SQL. No se usa la medianoche UTC ni la zona del proceso.
-- Lectura inicial por contador: primera lectura con `created >= inicio`.
-- Lectura final por contador: última lectura con `created <= fin`.
+  convertido explícitamente en SQL con
+  `($1::date::timestamp AT TIME ZONE 'Europe/Madrid')`. El cálculo puro no
+  convierte fechas a zonas horarias: recibe la ventana ya calculada por el
+  repositorio. No se usa la medianoche UTC ni la zona del proceso.
+- Consulta de lecturas: se consideran los contadores con **al menos una
+  lectura dentro de `[inicio, fin]`** (un contador retirado antes del periodo
+  no aparece ni bloquea). Para cada uno se toma su primera lectura dentro del
+  periodo y su última lectura dentro del periodo; no se limita cada lado con el
+  margen porque un cambio de contador a mitad de periodo tiene sus propias
+  primeras/últimas lecturas interiores.
+- Lectura inicial por contador: primera lectura con `created >= inicio` y
+  `created <= fin`. Lectura final: última lectura con `created <= fin` y
+  `created >= inicio`. Un contador con una sola marca en el periodo es
+  `lecturas_incompletas`.
 - La marca real usada (`lectura_inicio`, `lectura_fin`) se guarda en cada
   recibo. Si no hay muestras a las 00:00 exactas, la consulta coge la primera
   posterior y la última anterior disponibles; no se fija un corte artificial a
-  las 23:55. Si el desfase de cualquiera de las dos marcas supera
-  `max_desfase_lectura_minutos`, el periodo no se calcula y queda registrado
-  como incidencia `lecturas_desfasadas` (§8.4) para que no se cobre de menos
-  por un hueco de ingesta.
+  las 23:55.
+- El desfase contra los extremos de la ventana se comprueba **por piso**: la
+  lectura inicial más temprana de los contadores del piso debe estar a menos
+  de `max_desfase_lectura_minutos` de `inicio`, y la lectura final más tardía a
+  menos de ese margen de `fin`. Así un cambio de contador (viejo con lecturas
+  hasta el cambio, nuevo desde el cambio) se admite sumando los deltas de
+  ambos; si el piso no cubre un extremo, queda la incidencia
+  `lecturas_desfasadas` o `lecturas_incompletas` y no se emite.
 - Verificado en una ejecución real de n8n: `facturaelectrica.startdate` y
   `enddate` llegan al workflow como medianoche de Madrid serializada en UTC
   (`...T23:00:00.000Z` en invierno y `...T22:00:00.000Z` en verano; por
@@ -388,17 +404,19 @@ generación de ficheros y envío, para poder probarlo sin Drive ni SMTP.
 
 ### 9.2 Lecturas y consumos
 
-- Se consultan todos los `device_identification` con lecturas en la ventana,
-  igual que n8n; se cruzan con `vecinos` por
+- Se consideran solo los `device_identification` con al menos una lectura en
+  `[inicio, fin]`; se cruzan con `vecinos` por
   `vecinos.piso = contadores.device_position`, que es la relación que usa la
   facturación de n8n. `device_identification` identifica el contador físico y
-  es la clave para obtener su primera y última lectura.
-- Cada contador debe tener **lectura inicial y final** dentro de la ventana y
-  dentro del margen `max_desfase_lectura_minutos`. Si falta alguno de los dos
-  lados (contador nuevo o lectura perdida) no se trata como 0: el periodo no
-  se calcula y queda en `facturacion_incidencias` con código
-  `lecturas_incompletas` o `lecturas_desfasadas`. Esto evita que el acumulado
-  histórico de un contador entre entero en un solo mes.
+  es la clave para obtener su primera y última lectura dentro del periodo.
+- Cada contador debe tener **al menos dos marcas distintas** dentro de la
+  ventana (primera y última); si solo aparece una se trata como
+  `lecturas_incompletas`, no como consumo 0. El desfase se valida por piso
+  según §9.1: la primera lectura más temprana del piso y la última más tardía
+  del piso deben cubrir los extremos dentro de `max_desfase_lectura_minutos`.
+  Un contador sustituido a mitad de periodo tiene sus marcas interiores y no
+  bloquea mientras el piso esté cubierto por el contador viejo al inicio y el
+  nuevo al final.
 - Si un mismo `device_position`/piso tiene lecturas de más de un
   `device_identification` en el periodo (cambio de contador), se calcula el
   delta de cada contador por separado y se suman los consumos en un único
@@ -635,10 +653,16 @@ se ponía `facturada = false`.
      chocar con los existentes). Si falla una subida, borra lo subido y deja
      el periodo anterior intacto.
   4. En una transacción actualiza el periodo (snapshot, parámetros, totales y
-     estados) y sustituye los recibos por piso con los nuevos importes y
-     `drive_file_id`; después borra best-effort los archivos antiguos y limpia
+     estados) y **actualiza en su sitio** los recibos existentes por
+     `(periodo_id, piso)` (inserta los pisos nuevos y elimina los que ya no
+     existan) para conservar el historial de correos cuando no se reenvía;
+     después borra best-effort los archivos antiguos y limpia
      `reemision_pendiente`, guarda `reemitido_at`, incrementa `reemisiones` y
-     limpia `reemision_error`.
+     limpia `reemision_error`. La versión de archivo es determinista:
+     `_v<reemisiones + 1>`; si un intento anterior dejó un archivo con ese
+     nombre, se reutiliza/actualiza antes de subir. Si el lock de la tarea está
+     ocupado al solicitar la reemisión, el periodo queda pendiente y la UI
+     avisa de que se procesará en la siguiente ejecución.
   5. **Correos:** si `reenviar_email = false`, conserva el historial de envíos
      anterior de los pisos que siguen existiendo (no reenvía nada) y deja los
      pisos nuevos según su elegibilidad; si `reenviar_email = true` y el envío
@@ -817,7 +841,11 @@ personales sensibles.
 - Logs explícitos con `job`, `factura`, `periodo`, `piso`/`recibo` y error, sin
   adjuntar PDFs ni credenciales.
 - Alertas propuestas en Grafana: tarea con error, tarea parada (> 36 h) y
-  periodo en `error`; se documentan en `observabilidad.md`.
+  periodo en `error`; se documentan en `observabilidad.md`. La tarea termina en
+  `error` mientras exista una incidencia persistente (por ejemplo un contador
+  sin vecino), de modo que la alerta de error actúa como recordatorio diario
+  hasta corregirla; `dashboard_facturacion_incidencias_total{codigo}` permite
+  separar «bloqueado por datos» de un fallo técnico.
 - Auditoría de cambios de configuración (`facturacion.config`) y ejecuciones
   manuales existentes (`tarea.ejecutar`).
 
@@ -915,6 +943,20 @@ Al terminar, en `EdificioElite/docs` (rama y PR propios):
     recalcula con datos vigentes, sustituye recibos y ficheros de Drive de
     forma atómica (si falla no toca lo anterior), conserva/a reenvía correos
     según elección explícita del admin y queda auditada (§10.6).
+17. La ventana de lecturas se calcula en SQL con `AT TIME ZONE 'Europe/Madrid'`;
+    el cálculo puro recibe `VentanaLecturas`. La consulta de lecturas se acota
+    al periodo `[inicio, fin]` y los contadores retirados antes del periodo no
+    aparecen. El desfase se valida por piso, permitiendo cambios de contador a
+    mitad de periodo si el piso queda cubierto al inicio y al final.
+18. Con `envio_email_activo=false`, los destinatarios elegibles y el resumen
+    administrativo quedan en `omitido`/`no_aplica`; activar el interruptor más
+    tarde no provoca envíos del histórico.
+19. Las reemisiones actualizan recibos en sitio para conservar el historial de
+    correos, usan nombres de archivo deterministas `_v<reemisiones+1>` y
+    limpian/actualizan restos de intentos fallidos.
+20. Una incidencia persistente mantiene la tarea `facturacion-aerotermia` en
+    `error` como recordatorio diario; la métrica de incidencias por código
+    permite separar bloqueo de datos de fallo técnico en Grafana.
 
 ## 20. Pendientes y trabajo futuro
 

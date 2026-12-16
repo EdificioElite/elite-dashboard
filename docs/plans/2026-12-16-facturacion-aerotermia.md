@@ -4,7 +4,7 @@
 
 **Goal:** Sustituir el workflow `Facturacion Aerotermia` de n8n por un motor de facturación en el dashboard con tablas propias, configuración editable, PDF/Excel propios, reemisión manual y envío de correos desactivado por defecto.
 
-**Architecture:** Cálculo puro en `api/src/lib/facturacion/` (sin dependencias de BD/Drive/SMTP) que replica la aritmética de n8n; repositorio PostgreSQL propio con tablas `facturacion_config`, `facturacion_periodos`, `facturacion_recibos` y `facturacion_incidencias`; servicio en proceso orquestado por el planificador y endpoints admin; la API puede leer de las tablas nuevas o de las legacy mediante `FACTURACION_FUENTE_RECIBOS`. La web añade `/admin/facturacion` y una sección en `/admin/estado`.
+**Architecture:** Cálculo puro en `api/src/lib/facturacion/` que replica la aritmética de n8n; repositorio PostgreSQL dividido por dominio; servicio en proceso orquestado por el planificador y endpoints admin; la API lee las tablas nuevas o las legacy según `FACTURACION_FUENTE_RECIBOS`. La web añade `/admin/facturacion` y una sección en `/admin/estado`. La entrega se organiza en 4 fases/PRs alineadas con la spec §10.5.
 
 **Tech Stack:** Node 24, TypeScript CommonJS, Express 5, PostgreSQL/TimescaleDB, `pdfkit`, `exceljs`, `googleapis` Drive, `nodemailer`, React 19 + Tailwind, Vitest, Playwright.
 
@@ -13,33 +13,36 @@
 ## Global Constraints
 
 - No modificar el esquema ni escribir en tablas de n8n (`contadores`, `facturas`, `facturaelectrica`, `consumos`) salvo la lectura documentada; la única escritura manual posible es el rollback de `facturaelectrica.facturada`.
-- Todos los valores de negocio se leen de `facturacion_config`: porcentajes, `kwh_m3_acs`, `importe_m3_acs`, desplazamiento de días, desfase máximo de lectura, intentos de email y `envio_email_activo`. No hay números de negocio hardcodeados en código; los únicos valores son los de semilla de la migración.
+- Todos los valores de negocio se leen de `facturacion_config`: porcentajes, `kwh_m3_acs`, `importe_m3_acs`, desplazamiento de días, desfase máximo de lectura, intentos de email y `envio_email_activo`. No hay números de negocio hardcodeados en código; los únicos valores son los de semilla de la migración o argumentos explícitos del validador de fase 1.
 - `envio_email_activo` arranca en `false`; con `false` nunca se llama a SMTP.
 - Reproducir la aritmética JavaScript de n8n (`toNum`, `round` con `toFixed`, `roundUp` con `Math.ceil`) para paridad al céntimo.
-- Zona de negocio `Europe/Madrid`; las lecturas de `contadores.created` son `timestamptz` UTC.
-- Las lecturas nunca se tratan como 0: si falta lectura inicial/final, desfase > `max_desfase_lectura_minutos` o contador sin `vecinos.piso`, el periodo queda bloqueado en `facturacion_incidencias`.
+- Zona de negocio `Europe/Madrid`; la conversión de fechas a ventana de lecturas se hace en SQL (`$1::date::timestamp AT TIME ZONE 'Europe/Madrid'`), no en JS. El cálculo puro recibe la ventana ya calculada.
+- Las lecturas nunca se tratan como 0: un contador sin lecturas en el periodo no aparece; un contador con una sola marca, un piso sin cobertura de inicio/fin dentro de `max_desfase_lectura_minutos` o una lectura sin `vecinos.piso` bloquean el periodo en `facturacion_incidencias`.
 - Sin datos personales reales, emails concretos ni secretos en código, tests, fixtures o repo público.
 - TypeScript strict, backend CommonJS, frontend ESM con bundler; tests Vitest; migraciones solo en `api/migrations/`; commits en español con conventional commits.
 - Cada página/endpoint/evento relevante debe tener log, métrica prom-client y documentación; el dashboard de Grafana se actualiza en `grafana/observabilidad.json`.
-- Al terminar, abrir PR en `EdificioElite/docs` con la página nueva de facturación de aerotermia y actualizaciones de índice/roadmap/datos/esquema/API/observabilidad/tareas/despliegue.
+- Cada fase termina con su PR y su actualización de documentación en `EdificioElite/docs`; la fase 1 no incluye migración ni tablas nuevas.
 
 ## Review Focus
 
-- **Ventana de lecturas y DST:** meses de marzo/octubre y cambios de hora deben seleccionar `00:00 Europe/Madrid` de inicio y fin, y bloquear si la marca real se aleja más de `max_desfase_lectura_minutos`.
-- **Aritmética de n8n:** casos de coma flotante con `toFixed`/`Math.ceil`, `importe_fijo` con redondeo normal, doble `roundUp` de la parte variable y `importe_kwh` redondeado dos veces; los tests deben fijar valores esperados, no solo fórmulas.
-- **Índices y unicidad:** contadores sin vecino, con una sola lectura o con dos `device_identification` en el mismo piso no deben romper `UNIQUE (periodo_id, piso)` ni producir recibos fantasma.
-- **Atomicidad de emisión/reemisión:** un fallo de Drive a mitad no debe dejar recibos apuntando a PDFs nuevos parciales ni borrar los anteriores; reintentos no deben duplicar PDFs ni correos.
-- **Contrato API y correos:** `GET /api/facturas` debe mantener exactamente los campos que usa Home Assistant tanto en modo `legacy` como `nueva`; ningún envío debe salir con `envio_email_activo=false`, ni repetirse a quien ya conste `enviado`.
+- **Ventana de lecturas, DST y cambio de contador:** `00:00 Europe/Madrid` de inicio/fin en SQL; un contador retirado antes del periodo no aparece; un cambio de contador a mitad de periodo con viejo al inicio y nuevo al fin se suma sin bloquear; si falta cobertura del piso se bloquea.
+- **Aritmética de n8n:** comparar contra el código JS real de `CalculosGenerales`/`CalculosVecinos` con casos aleatorios con semilla fija; `importe_fijo` con redondeo normal, doble `roundUp` de la parte variable y `importe_kwh` con totales sin redondear y doble redondeo.
+- **Atomicidad de emisión/reemisión:** fallo de Drive a mitad no deja recibos con PDFs parciales ni borra los anteriores; reintentos no duplican PDFs ni correos; una reemisión mantiene historial de correos si no se reenvía y usa versiones deterministas.
+- **Activar correos tras el histórico:** generar periodos con `envio_email_activo=false` deja recibos y resumen admin en `omitido`/`no_aplica`; activar después el interruptor y ejecutar la tarea no debe llamar a SMTP ni una vez.
+- **Contrato API y SQL real:** `GET /api/facturas` mantiene las mismas claves/tipos para Home Assistant en `legacy` y `nueva`; migración, ventana SQL, búsquedas acotadas, transacciones y permisos se ejecutan contra un Postgres real antes de desplegar.
 
 ---
 
-## Fase 1 · Cálculo puro, configuración y validación
+## Fase 1 · Cálculo puro y validador sin migración (PR 1)
+
+> Puerta de salida: ejecutar `facturacion:validar` contra producción (solo lectura) y no empezar la fase 2 mientras haya bloqueantes sin explicar. No se añade ninguna tabla ni migración en esta fase.
 
 ### Task 1: Tipos y motor de cálculo puro
 
 **Files:**
 - Create: `api/src/lib/facturacion/tipos.ts`
 - Create: `api/src/lib/facturacion/calculo.ts`
+- Create: `api/src/__tests__/fixtures/calculoN8n.ts` (copia adaptada de los nodos `CalculosGenerales` y `CalculosVecinos` sin datos personales)
 - Test: `api/src/__tests__/facturacionCalculo.test.ts`
 
 **Interfaces:**
@@ -48,20 +51,20 @@
   - `ParametrosFacturacion { lineaSuministroId:number; porcentajeFijo:number; porcentajeVariable:number; kwhM3Acs:number; importeM3Acs:number; desplazamientoDiasPeriodo:number; maxDesfaseLecturaMinutos:number; maxIntentosEmail:number; envioEmailActivo:boolean }`
   - `FacturaSuministroFacturable { id:string; numeroFactura:string; importe:number; periodoInicio:string; periodoFin:string }`
   - `VecinoFacturacion { piso:string; nombre:string|null; email:string|null; enviarEmail:boolean; coeficiente:string|number|null }`
-  - `LecturaDispositivo { deviceIdentification:string; devicePositionIni:string|null; devicePositionFin:string|null; lecturaInicio:Date|null; lecturaFin:Date|null; energyWhCalorInicial:number|null; energyWhCalorFinal:number|null; energyWhFrioInicial:number|null; energyWhFrioFinal:number|null; volumeM3AcsInicial:number|null; volumeM3AcsFinal:number|null }`
+  - `VentanaLecturas { inicio:Date; fin:Date }`
+  - `LecturaDispositivo { deviceIdentification:string; devicePositionIni:string|null; devicePositionFin:string|null; lecturaInicio:Date; lecturaFin:Date; energyWhCalorInicial:number; energyWhCalorFinal:number; energyWhFrioInicial:number; energyWhFrioFinal:number; volumeM3AcsInicial:number; volumeM3AcsFinal:number }` (el repositorio solo devuelve contadores con al menos una lectura en el periodo; la validación de marca única/desfase va en el cálculo).
   - `ReciboCalculado`, `PeriodoCalculado`, `CodigoIncidencia = 'lecturas_incompletas'|'lecturas_desfasadas'|'contador_sin_vecino'`, `ResultadoCalculo = { ok:true; periodo:PeriodoCalculado } | { ok:false; incidencia:{ codigo:CodigoIncidencia; detalle:string } }`.
   - `derivarFechasPeriodo(periodoInicio:string, periodoFin:string, desplazamientoDias:number): { fechaInicio:string; fechaFin:string }`
-  - `ventanaLecturasMadrid(fechaInicio:string, fechaFin:string): { inicio:Date; fin:Date }`
-  - `calcularPeriodo(factura:FacturaSuministroFacturable, config:ParametrosFacturacion, lecturas:LecturaDispositivo[], vecinos:VecinoFacturacion[]): ResultadoCalculo`
+  - `calcularPeriodo(factura:FacturaSuministroFacturable, config:ParametrosFacturacion, lecturas:LecturaDispositivo[], vecinos:VecinoFacturacion[], ventana:VentanaLecturas): ResultadoCalculo`
 
-- [ ] **Step 1: Escribir tests fallidos de fechas y aritmética**
+- [ ] **Step 1: Escribir tests fallidos de fechas, aritmética y casos reales**
 
-Cubrir en `facturacionCalculo.test.ts`:
+En `facturacionCalculo.test.ts`:
 - `derivarFechasPeriodo('2026-10-31','2026-11-30',1)` → `{fechaInicio:'2026-11-01',fechaFin:'2026-12-01'}`.
-- `ventanaLecturasMadrid('2026-11-01','2026-12-01')` en invierno (`2026-10-31T23:00Z` / `2026-11-30T23:00Z`) y en verano (`2026-06-01` → `2026-05-31T22:00Z`).
-- `roundN(1.001,2) === 1`, `roundUp(1.001,2) === 1.01`, caso de resto `0.1 + 0.2` con `Math.ceil` y `toFixed`.
-- Un periodo de ejemplo con configuración `0.3/0.7/46.5/2`, un piso con lecturas completas y consumos conocidos: assert exacto de `kwhCalor`, `kwhFrio`, `m3Acs`, `kwhAcs`, `importeFijo` (redondeo normal), `importeVariableCalor/Frio/Acs`, `importeAcs`, `importeTotal` usando los valores calculados con el código de `CalculosVecinos` de n8n.
-- Totales del periodo: `importeKwh` sale de totales sin redondear y luego `roundUp(Number(raw.toFixed(6)),6)`; los totales de presentación no se usan para recalcular.
+- `roundN(1.001,2) === 1`, `roundUp(1.001,2) === 1.01`, caso de `0.1+0.2` con `Math.ceil`/`toFixed`.
+- Periodo de ejemplo con configuración `0.3/0.7/46.5/2`, un piso con lecturas completas y consumos conocidos: assert exacto de `kwhCalor`, `kwhFrio`, `m3Acs`, `kwhAcs`, `importeFijo` (redondeo normal), `importeVariableCalor/Frio/Acs`, `importeAcs`, `importeTotal`, `importeKwh`, totales de periodo.
+- **Test diferencial (P7):** generar 500–1000 casos aleatorios con semilla fija (importes, coeficientes, lecturas, cero consumos) y comparar campo por campo `calcularPeriodo` con `fixtures/calculoN8n.ts` (funciones copiadas de los nodos reales de n8n); cualquier diferencia falla.
+- Casos límite: dos contadores en el mismo piso (viejo con lecturas hasta mitad y nuevo desde mitad, cobertura del piso completa) suman y no bloquean; contador con una sola marca → `lecturas_incompletas`; piso con primera lectura más tarde de `inicio + maxDesfase` o última antes de `fin - maxDesfase` → `lecturas_desfasadas`; `device_position` sin `vecinos.piso` → `contador_sin_vecino`; `kwhTotalViviendas=0` → `importeKwh=0`; ventana de marzo/octubre con `Date` UTC de Madrid pasada en `VentanaLecturas`.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
@@ -70,11 +73,9 @@ Expected: FAIL porque el módulo no existe.
 
 - [ ] **Step 3: Implementar `tipos.ts` y `calculo.ts`**
 
-Implementar `toNum/roundN/roundUp` como en el workflow; agrupar lecturas por `device_position`→`vecinos.piso`; sumar deltas de varios dispositivos del mismo piso; devolver incidencia para contador sin vecino, faltantes o desfase. No redondear los totales internos antes de calcular `importe_kwh`; guardar en el resultado los valores de presentación y los importes calculados.
+Implementar `toNum/roundN/roundUp` como en el workflow; agrupar lecturas por `device_position`→`vecinos.piso`; validar cobertura de desfase **por piso** (mínima lectura inicial y máxima final del piso); sumar deltas por dispositivo dentro del piso; validar marca única y contador sin vecino; usar totales sin redondear para `importe_kwh` y valores de presentación como en la spec §9.3. No hacer conversiones de zona horaria en JS.
 
-- [ ] **Step 4: Añadir tests de casos límite**
-
-Casos: dos dispositivos en el mismo piso suman; lectura inicial o final ausente devuelve `lecturas_incompletas`; desfase > `maxDesfaseLecturaMinutos` devuelve `lecturas_desfasadas`; `device_position` sin `vecinos.piso` devuelve `contador_sin_vecino`; `kwh_total_viviendas=0` deja `importeKwh=0` sin NaN; 28/30/31 días y cambio de hora.
+- [ ] **Step 4: Ejecutar tests y tipos**
 
 Run: `cd api && npm test -- src/__tests__/facturacionCalculo.test.ts && npx tsc --noEmit`
 Expected: PASS.
@@ -82,147 +83,90 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add api/src/lib/facturacion/tipos.ts api/src/lib/facturacion/calculo.ts api/src/__tests__/facturacionCalculo.test.ts
+git add api/src/lib/facturacion/tipos.ts api/src/lib/facturacion/calculo.ts api/src/__tests__/fixtures/calculoN8n.ts api/src/__tests__/facturacionCalculo.test.ts
 git commit -m "feat(api): añade cálculo puro de facturación de aerotermia"
 ```
 
-### Task 2: Migración 021 y validación de configuración
+### Task 2: Lecturas de datos existentes y ventana SQL
 
 **Files:**
-- Create: `api/migrations/021_facturacion_aerotermia.sql`
-- Create: `api/src/lib/facturacion/configuracion.ts`
-- Test: `api/src/__tests__/facturacionConfiguracion.test.ts`
+- Create: `api/src/lib/facturacion/repositorio/datos.ts`
+- Create: `api/src/lib/facturacion/repositorio/index.ts` (re-exporta lo que exista en cada fase)
+- Test: `api/src/__tests__/facturacionDatosRepositorio.test.ts`
 
 **Interfaces:**
-- Consumes: `ParametrosFacturacion` de Task 1.
-- Produces: `validarParametrosFacturacion(entrada: unknown): { ok:true; valores:ParametrosFacturacion } | { ok:false; error:string }`.
-
-- [ ] **Step 1: Escribir test de validación**
-
-Casos: entrada válida devuelve valores normalizados a números y boolean; porcentajes fuera de 0..1, suma distinta de 1 (tolerancia 0.0001), `kwhM3Acs<=0`, `importeM3Acs<0`, desplazamiento fuera de 0..31, desfase fuera de 1..10080, intentos fuera de 1..10, `lineaSuministroId` no entero positivo y campos faltantes devuelven `{ok:false,error}`.
-
-- [ ] **Step 2: Ejecutar y ver que falla**
-
-Run: `cd api && npm test -- src/__tests__/facturacionConfiguracion.test.ts`
-Expected: FAIL.
-
-- [ ] **Step 3: Crear la migración SQL**
-
-Incluir:
-- `facturacion_config` (fila única, columnas del §8.1, checks y validaciones de porcentajes/desplazamiento/desfase/intentos; `linea_suministro_id` FK; `envio_email_activo DEFAULT false`; `updated_at`, `updated_by`).
-- `facturacion_periodos`, `facturacion_recibos` y `facturacion_incidencias` con columnas, FKs, checks e índices del §8.2–§8.4 (incluidas columnas `reemision_*`, `admin_email_*`, `email_intentos`).
-- Semilla de `facturacion_config`: `0.3000, 0.7000, 46.500, 2.00, 1, 720, 3, false` y `linea_suministro_id` localizada por `tipo='electricidad' AND referencia='898418392'`; fallar con `RAISE EXCEPTION` si no hay exactamente una fila.
-- Permisos `dashboard_api`/`dashboard_api_dev` con `ALL`/SELECT/INSERT/UPDATE/DELETE sobre las cuatro tablas según §8; owners según patrón de migraciones 019/020.
-
-- [ ] **Step 4: Implementar validación y ejecutar tests/verificación**
-
-Implementar `configuracion.ts` con errores claros en español. Añadir comprobación estática en el test de que la migración contiene las cuatro tablas y la semilla (lectura del `.sql`), sin ejecutar SQL en unitarios.
-
-Run: `cd api && npm test -- src/__tests__/facturacionConfiguracion.test.ts && npx tsc --noEmit`
-Expected: PASS.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add api/migrations/021_facturacion_aerotermia.sql api/src/lib/facturacion/configuracion.ts api/src/__tests__/facturacionConfiguracion.test.ts
-git commit -m "feat(api): crea tablas y configuración de facturación de aerotermia"
-```
-
-### Task 3: Repositorio de lectura y transacciones de facturación
-
-**Files:**
-- Create: `api/src/lib/facturacion/repositorio.ts`
-- Test: `api/src/__tests__/facturacionRepositorio.test.ts`
-
-**Interfaces:**
-- Consumes: tipos de Task 1 y `query`/`pool` de `api/src/db.ts`.
+- Consumes: `query` de `api/src/db.ts`, tipos de Task 1.
 - Produces:
-  - `cargarConfiguracionFacturacion(): Promise<ParametrosFacturacion>`
-  - `guardarConfiguracionFacturacion(valores: ParametrosFacturacion, usuarioId: number): Promise<ParametrosFacturacion>`
-  - `listarFacturasFacturables(lineaSuministroId: number): Promise<FacturaSuministroFacturable[]>`
+  - `ventanaLecturasMadrid(fechaInicio:string, fechaFin:string): Promise<VentanaLecturas>` (una query SQL con `($1::date::timestamp AT TIME ZONE 'Europe/Madrid')` y `($2::date::timestamp AT TIME ZONE 'Europe/Madrid')`).
+  - `listarFacturasFacturables(lineaSuministroId:number): Promise<FacturaSuministroFacturable[]>`
+  - `obtenerFacturaFacturable(id:string): Promise<FacturaSuministroFacturable | null>`
   - `cargarVecinosFacturacion(): Promise<VecinoFacturacion[]>`
-  - `cargarLecturasDispositivos(inicio: Date, fin: Date): Promise<LecturaDispositivo[]>`
-  - `obtenerPeriodoPorFactura(facturaSuministroId: string): Promise<PeriodoGuardado | null>`
-  - `guardarPeriodoCalculado(periodo: PeriodoCalculado): Promise<string>`
-  - `guardarIncidencia(facturaSuministroId: string, codigo: CodigoIncidencia, detalle: string): Promise<void>`
-  - `eliminarIncidencia(facturaSuministroId: string): Promise<void>`
-  - `listarIncidenciasFacturacion(): Promise<IncidenciaFacturacion[]>`
-  - `listarEstadoFacturacion(): Promise<ResumenFacturacionAdmin[]>`
-  - `obtenerDetalleFacturacion(id: string): Promise<DetalleFacturacionAdmin | null>`
-  - `obtenerResumenFacturacion(): Promise<ResumenFacturacionEstado>`
-  - `listarPeriodosPendientesEmision(): Promise<PeriodoGuardado[]>`
-  - `cargarRecibosPeriodo(periodoId: string): Promise<ReciboGuardado[]>`
-  - `guardarDrivePeriodo(periodoId: string, driveFolderId: string, driveExcelFileId: string): Promise<void>`
-  - `guardarPdfRecibo(reciboId: string, driveFileId: string, nombreArchivo: string): Promise<void>`
-  - `marcarPeriodoEmitido(periodoId: string): Promise<void>`
-  - `marcarPeriodoErrorEmision(periodoId: string, error: string): Promise<void>`
-  - `actualizarEmailRecibo(reciboId: string, estado:string, intentos:number, error:string|null): Promise<void>`
-  - `actualizarEmailAdminPeriodo(periodoId: string, estado:string, intentos:number, error:string|null): Promise<void>`
-  - `listarPeriodosConCorreosPendientes(maxIntentos:number): Promise<PeriodoGuardado[]>`
-  - `reintentarEnviosPeriodo(periodoId: string): Promise<'ok'|'no_encontrado'|'sin_correos'>`
-  - `solicitarReemisionPeriodo(periodoId: string, motivo:string|null, reenviarEmail:boolean): Promise<'ok'|'no_encontrado'|'estado_invalido'|'pendiente'>`
-  - `listarPeriodosReemisionPendiente(): Promise<PeriodoGuardado[]>`
-  - `marcarReemisionError(periodoId:string, error:string): Promise<void>`
-  - `guardarReemisionPeriodo(periodoId:string, periodo:PeriodoCalculado, recibos:ReciboReemitido[]): Promise<void>`
-  - Tipos `PeriodoGuardado`, `ReciboGuardado`, `ReciboReemitido`, `IncidenciaFacturacion`, `ResumenFacturacionAdmin`, `DetalleFacturacionAdmin`, `ResumenFacturacionEstado` exportados en `repositorio.ts` o `tipos.ts`.
+  - `cargarLecturasDispositivos(inicio:Date, fin:Date): Promise<LecturaDispositivo[]>`
+  - `cargarFacturasHistoricas(): Promise<FacturaHistorica[]>` (solo `SELECT` a `facturas`)
+  - `cargarFacturaelectricaHistorica(): Promise<FacturaElectricaHistorica[]>` (solo `SELECT` a `facturaelectrica` y `facturas_suministro` para cobertura/consumo)
 
-- [ ] **Step 1: Escribir tests del repositorio con `query`/`pool` mockeados**
+- [ ] **Step 1: Escribir tests con `query` mockeado**
 
-Verificar SQL y parámetros de: filtro de facturas por `tipo='electricidad'`, `linea_id`, `clase_factura='consumo'`, `estado='procesada'`, importe/periodos/numero no nulos; consulta de lecturas `DISTINCT ON` con primeras/últimas y posición; `guardarPeriodoCalculado` abre transacción, inserta periodo y recibos, borra incidencia y hace rollback en error; lectura de configuración y actualización; `solicitarReemisionPeriodo` solo permite `emitido`/`error` y no pendiente; resumen/estado/detalle; reintento de correos.
+Verificar SQL y parámetros:
+- filtro de facturas por `tipo='electricidad'`, `linea_id`, `clase_factura='consumo'`, `estado='procesada'`, `importe`/`periodos`/`numero_factura` no nulos;
+- `ventanaLecturasMadrid` contiene `AT TIME ZONE 'Europe/Madrid'` y ambos parámetros;
+- consulta de lecturas: CTE de dispositivos con al menos una lectura en `[inicio, fin]`, `DISTINCT ON` para primera y última **dentro** de `[inicio, fin]` (sin límites abiertos a lecturas fuera del periodo), columnas raw `energy_wh_*` y `volume_m3_inst_value_0_1_0`, sin `COALESCE` a 0; contadores retirados fuera del periodo no aparecen;
+- consultas históricas solo `SELECT`, sin escrituras; mapeo snake_case→camelCase.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
-Run: `cd api && npm test -- src/__tests__/facturacionRepositorio.test.ts`
+Run: `cd api && npm test -- src/__tests__/facturacionDatosRepositorio.test.ts`
 Expected: FAIL.
 
-- [ ] **Step 3: Implementar `repositorio.ts`**
+- [ ] **Step 3: Implementar `repositorio/datos.ts` e `index.ts`**
 
-Seguir patrón de `api/src/lib/facturas/repositorio.ts` (snake_case en SQL, camelCase en TS). Para consultas de lecturas usar CTEs `ini`/`fin` con `LEFT JOIN`/`FULL OUTER JOIN` para detectar lados ausentes, `ORDER BY` por `created` y columnas raw `energy_wh_*`, `volume_m3_inst_value_0_1_0`; no sustituir nulos por 0. `guardarPeriodoCalculado` debe usar transacción y `ON CONFLICT (factura_suministro_id)` no sobrescribir un periodo existente. En `guardarReemisionPeriodo`, actualizar periodo/recibos y drive IDs en una transacción.
+Reutilizar patrones de `api/src/lib/facturas/repositorio.ts`. `cargarLecturasDispositivos` debe consultar solo el rango `[inicio, fin]`, agrupar por `device_identification` con primera/última lectura y `device_position` ini/fin. No copiar datos de `contadores` ni tocar tablas de n8n.
 
 - [ ] **Step 4: Ejecutar tests y tipos**
 
-Run: `cd api && npm test -- src/__tests__/facturacionRepositorio.test.ts && npx tsc --noEmit`
+Run: `cd api && npm test -- src/__tests__/facturacionDatosRepositorio.test.ts && npx tsc --noEmit`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add api/src/lib/facturacion/repositorio.ts api/src/__tests__/facturacionRepositorio.test.ts
-git commit -m "feat(api): añade repositorio de facturación de aerotermia"
+git add api/src/lib/facturacion/repositorio/datos.ts api/src/lib/facturacion/repositorio/index.ts api/src/__tests__/facturacionDatosRepositorio.test.ts
+git commit -m "feat(api): lee fuentes existentes para validar facturación"
 ```
 
-### Task 4: Validador histórico y scripts de operación
+### Task 3: Validador histórico y script de solo lectura
 
 **Files:**
 - Create: `api/src/lib/facturacion/validacion.ts`
 - Create: `api/src/scripts/facturacionValidar.ts`
-- Modify: `api/package.json`
+- Modify: `api/package.json` (script `facturacion:validar` con `tsx` para desarrollo; en producción se ejecuta `node dist/scripts/facturacionValidar.js`)
 - Test: `api/src/__tests__/facturacionValidacion.test.ts`
 
 **Interfaces:**
-- Consumes: `calcularPeriodo`, repositorio de Task 3.
+- Consumes: Task 1/2.
 - Produces:
-  - `validarHistoricoFacturacion(deps?: DepsValidacion): Promise<InformeValidacion>` con resumen `{ totalFacturas, ok, bloqueantes, esperadas, diferencias }` y cada diferencia clasificada (`esperada_por_vecino`, `bloqueante`).
-  - Script `facturacion:validar` (solo lectura). El script `facturacion:generar` se añade en Task 11 cuando exista el servicio.
+  - `validarHistoricoFacturacion(parametros: ParametrosFacturacion, deps?: DepsValidacion): Promise<InformeValidacion>` con `{ totalFacturas, ok, bloqueantes, esperadas, diferencias, incidencias }`; cada diferencia `esperada_por_vecino` | `bloqueante`; cada incidencia de cálculo incluida con factura/código/detalle.
+  - CLI de `facturacionValidar.ts`: acepta `--linea-id`, `--porcentaje-fijo`, `--porcentaje-variable`, `--kwh-m3-acs`, `--importe-m3-acs`, `--desplazamiento-dias`, `--max-desfase-minutos` (sin valores de negocio hardcodeados en código); imprime resumen y `process.exit(1)` si hay bloqueantes o incidencias.
 
-- [ ] **Step 1: Escribir tests de `validarHistoricoFacturacion`**
+- [ ] **Step 1: Escribir tests de validación**
 
-Con dependencias inyectadas (`listarFacturasFacturables`, `cargarVecinosFacturacion`, `cargarLecturasDispositivos`, `obtenerFacturasHistoricas`, `obtenerFacturaelectrica`, `cargarConfiguracionFacturacion`): comprobar que:
+Con mocks de las funciones de Task 2:
 - factura cubierta y resultado igual → ok;
-- falta una factura de `facturas_suministro` respecto a `facturas`/`facturaelectrica` → bloqueante;
-- `numero_factura` normalizado coincide con `facturaelectrica.id`; si no → bloqueante;
-- diferencia de importe explicada porque `facturas.coeficiente_vivienda` difiere del `vecinos` actual → `esperada_por_vecino` (no bloqueante);
-- diferencia de importe con mismo coeficiente o de fechas/lecturas → bloqueante;
-- se reportan diferencias de `facturas_suministro.consumo` vs `facturaelectrica.kwh_electricos`.
+- falta factura de `facturas_suministro` respecto a `facturas`/`facturaelectrica` → bloqueante;
+- `numero_factura` no coincide con `facturaelectrica.id` o formato distinto → bloqueante;
+- diferencia de importe por coeficiente histórico de `facturas` distinto del actual `vecinos` → `esperada_por_vecino` (no bloqueante);
+- diferencia de importe con mismo coeficiente, fechas o marcas de lectura distintas → bloqueante;
+- incidencia de cálculo (`lecturas_incompletas`, `contador_sin_vecino`, etc.) aparece en `incidencias` y bloquea;
+- diferencia `facturas_suministro.consumo` vs `facturaelectrica.kwh_electricos` se reporta.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
 Run: `cd api && npm test -- src/__tests__/facturacionValidacion.test.ts`
 Expected: FAIL.
 
-- [ ] **Step 3: Implementar validación y scripts**
+- [ ] **Step 3: Implementar validación y script**
 
-`validacion.ts` recalcula todos los periodos elegibles sin escribir en BD/Drive; las consultas históricas leen `facturas` y `facturaelectrica` solo con `SELECT`. El script imprime resumen legible y sale con código 1 si hay bloqueantes.
+`validacion.ts` recalcula todos los periodos elegibles sin escribir en BD/Drive; compara por `id_factura` (`<numero_factura>-<piso>`); lee `facturas`/`facturaelectrica` solo con `SELECT`. `facturacionValidar.ts` parsea flags obligatorios, llama a `ventanaLecturasMadrid`/datos, imprime resumen legible y `JSON` opcional sin datos personales; documenta que en producción se lanza con `node dist/scripts/facturacionValidar.js`.
 
 - [ ] **Step 4: Ejecutar tests/tipos**
 
@@ -233,36 +177,163 @@ Expected: PASS.
 
 ```bash
 git add api/src/lib/facturacion/validacion.ts api/src/scripts/facturacionValidar.ts api/package.json api/src/__tests__/facturacionValidacion.test.ts
-git commit -m "feat(api): añade validación histórica de facturación"
+git commit -m "feat(api): añade validador histórico de facturación"
 ```
 
-## Fase 2 · Ficheros, emisión y tarea
-
-### Task 5: Plantilla PDF del recibo
+### Task 4: Verificación con Postgres real y puerta de fase 1
 
 **Files:**
-- Modify: `api/package.json` (añadir `pdfkit` y `@types/pdfkit`)
+- Create: `api/src/__tests__/facturacionDatosIntegracion.test.ts` (se ejecuta solo si existe `FACTURACION_TEST_DATABASE_URL`; si no, `describe.skip`)
+
+**Interfaces:**
+- Consumes: Task 2/3.
+- Produces: test de integración real de `ventanaLecturasMadrid` y `cargarLecturasDispositivos` contra el Postgres del compose e2e (incluye cambio de hora de marzo/octubre, contador retirado fuera de periodo no aparece, contador con una sola lectura, cambio de contador dentro del periodo).
+
+- [ ] **Step 1: Escribir test de integración opcional**
+
+Usar `process.env.FACTURACION_TEST_DATABASE_URL`; si está definido, crear Pool, insertar/limpiar fixtures en una transacción temporal o usar datos del seed e2e; verificar los cuatro casos anteriores y que `cargarLecturasDispositivos` solo devuelve contadores con lectura en `[inicio, fin]`.
+
+- [ ] **Step 2: Ejecutar contra el compose e2e**
+
+Run:
+`docker compose -f docker-compose.e2e.yml up -d postgres init`
+`cd api && FACTURACION_TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/elite npm test -- src/__tests__/facturacionDatosIntegracion.test.ts`
+Expected: PASS; si Docker no está disponible, dejar constancia en la PR y ejecutarlo antes de fusionar.
+
+- [ ] **Step 3: Ejecutar validador contra base real y revisar informe**
+
+Run: `cd api && DATABASE_URL=postgres://postgres:postgres@localhost:5432/elite npx tsx src/scripts/facturacionValidar.ts --linea-id=1 --porcentaje-fijo=0.3 --porcentaje-variable=0.7 --kwh-m3-acs=46.5 --importe-m3-acs=2 --desplazamiento-dias=1 --max-desfase-minutos=720`
+Expected: informe sin errores de ejecución; revisar `incidencias` y `bloqueantes`. En producción el operador ejecutará `node dist/scripts/facturacionValidar.js` con los mismos flags (solo lectura) y guardará el resumen sin datos personales en la PR; **no se inicia la fase 2 con bloqueantes sin explicar**.
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add api/src/__tests__/facturacionDatosIntegracion.test.ts
+git commit -m "test(api): verifica lecturas de facturación contra Postgres real"
+```
+
+## Fase 2 · Tablas, ficheros, emisión, tarea y administración (PR 2; correos apagados)
+
+> Esta fase deja el motor generando y validando el histórico sin enviar ningún correo. La activación de correos y la reemisión manual van en la fase 4.
+
+### Task 5: Migración 021, validación y repositorio de configuración
+
+**Files:**
+- Create: `api/migrations/021_facturacion_aerotermia.sql`
+- Create: `api/src/lib/facturacion/configuracion.ts`
+- Create: `api/src/lib/facturacion/repositorio/configuracion.ts`
+- Modify: `api/src/lib/facturacion/repositorio/index.ts`
+- Test: `api/src/__tests__/facturacionConfiguracion.test.ts`
+
+**Interfaces:**
+- Consumes: `ParametrosFacturacion` de Task 1.
+- Produces:
+  - `validarParametrosFacturacion(entrada: unknown): { ok:true; valores:ParametrosFacturacion } | { ok:false; error:string }`
+  - `cargarConfiguracionFacturacion(): Promise<ParametrosFacturacion>`
+  - `guardarConfiguracionFacturacion(valores:ParametrosFacturacion, usuarioId:number): Promise<ParametrosFacturacion>`
+
+- [ ] **Step 1: Escribir tests de validación y SQL**
+
+Casos de validación: entrada válida; porcentajes fuera de 0..1; suma distinta de 1 (tolerancia 0.0001); `kwhM3Acs<=0`; `importeM3Acs<0`; desplazamiento 0..31; desfase 1..10080; intentos 1..10; línea entera positiva; campos faltantes. Repositorio: SELECT/UPDATE y parámetros de configuración; test estático de que la migración define las cuatro tablas, checks, permisos y semilla.
+
+- [ ] **Step 2: Ejecutar y ver que falla**
+
+Run: `cd api && npm test -- src/__tests__/facturacionConfiguracion.test.ts`
+Expected: FAIL.
+
+- [ ] **Step 3: Crear migración y módulos**
+
+Migración `021` con `facturacion_config`, `facturacion_periodos`, `facturacion_recibos`, `facturacion_incidencias` (columnas/checks/índices de la spec §8.1–§8.4, incluidas `reemision_*`, `admin_email_*`, `email_intentos`), permisos `dashboard_api`/`dashboard_api_dev` y semilla de configuración (`0.3000, 0.7000, 46.500, 2.00, 1, 720, 3, false`) localizando Aerotermia por `tipo='electricidad' AND referencia='898418392'`; `RAISE EXCEPTION` si no hay exactamente una línea. Implementar validación y repositorio siguiendo el patrón de migraciones 019/020 y `facturas/repositorio.ts`.
+
+- [ ] **Step 4: Ejecutar tests y tipos**
+
+Run: `cd api && npm test -- src/__tests__/facturacionConfiguracion.test.ts && npx tsc --noEmit`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add api/migrations/021_facturacion_aerotermia.sql api/src/lib/facturacion/configuracion.ts api/src/lib/facturacion/repositorio/configuracion.ts api/src/lib/facturacion/repositorio/index.ts api/src/__tests__/facturacionConfiguracion.test.ts
+git commit -m "feat(api): crea tablas y configuración de facturación"
+```
+
+### Task 6: Repositorio de periodos, recibos, incidencias y estado admin
+
+**Files:**
+- Create: `api/src/lib/facturacion/repositorio/periodos.ts`
+- Modify: `api/src/lib/facturacion/repositorio/index.ts`
+- Test: `api/src/__tests__/facturacionPeriodosRepositorio.test.ts`
+
+**Interfaces:**
+- Consumes: tipos Task 1, `pool`/`query` de `api/src/db.ts`.
+- Produces:
+  - `obtenerPeriodoPorFactura(facturaSuministroId:string): Promise<PeriodoGuardado|null>`
+  - `guardarPeriodoCalculado(periodo:PeriodoCalculado): Promise<string>`
+  - `guardarIncidencia(facturaSuministroId:string, codigo:CodigoIncidencia, detalle:string): Promise<void>`
+  - `eliminarIncidencia(facturaSuministroId:string): Promise<void>`
+  - `listarIncidenciasFacturacion(): Promise<IncidenciaFacturacion[]>`
+  - `listarEstadoFacturacion(filtros?: { estado?:string; limite?:number }): Promise<ResumenFacturacionAdmin[]>`
+  - `obtenerDetalleFacturacion(id:string): Promise<DetalleFacturacionAdmin|null>`
+  - `obtenerResumenFacturacion(): Promise<ResumenFacturacionEstado>`
+  - `listarPeriodosPendientesEmision(): Promise<PeriodoGuardado[]>`
+  - `cargarRecibosPeriodo(periodoId:string): Promise<ReciboGuardado[]>`
+  - `guardarDrivePeriodo(periodoId:string, driveFolderId:string, driveExcelFileId:string): Promise<void>`
+  - `guardarPdfRecibo(reciboId:string, driveFileId:string, nombreArchivo:string): Promise<void>`
+  - `marcarPeriodoEmitido(periodoId:string): Promise<void>`
+  - `marcarPeriodoErrorEmision(periodoId:string, error:string): Promise<void>`
+  - `marcarCorreosOmitidosPeriodo(periodoId:string, adminConfigurado:boolean): Promise<void>`
+  - Tipos `PeriodoGuardado`, `ReciboGuardado`, `IncidenciaFacturacion`, `ResumenFacturacionAdmin`, `DetalleFacturacionAdmin`, `ResumenFacturacionEstado`.
+
+- [ ] **Step 1: Escribir tests con `query`/`pool` mockeados**
+
+Cubrir: `guardarPeriodoCalculado` abre transacción, inserta periodo+recibos, borra incidencia y hace rollback en error; `ON CONFLICT`/unique no sobrescribe periodo existente; `guardarIncidencia` es upsert; listados admin incluyen facturas elegibles con su estado (`pendiente`/`calculado`/`emitido`/`error`) e incidencias; `marcarCorreosOmitidosPeriodo` deja `omitido` en recibos elegibles y en resumen admin solo si `adminConfigurado`, `no_aplica` en no elegibles; `marcarPeriodoErrorEmision` no cambia recibos ni importes.
+
+- [ ] **Step 2: Ejecutar y ver que falla**
+
+Run: `cd api && npm test -- src/__tests__/facturacionPeriodosRepositorio.test.ts`
+Expected: FAIL.
+
+- [ ] **Step 3: Implementar `repositorio/periodos.ts`**
+
+Consultas en snake_case y mapeo a camelCase; transacciones con `pool.connect()`; separar función de lectura admin para devolver importes/fechas como texto cuando corresponda; no tocar datos de n8n.
+
+- [ ] **Step 4: Ejecutar tests y tipos**
+
+Run: `cd api && npm test -- src/__tests__/facturacionPeriodosRepositorio.test.ts && npx tsc --noEmit`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add api/src/lib/facturacion/repositorio/periodos.ts api/src/lib/facturacion/repositorio/index.ts api/src/__tests__/facturacionPeriodosRepositorio.test.ts
+git commit -m "feat(api): añade repositorio de periodos y recibos de facturación"
+```
+
+### Task 7: Plantilla PDF del recibo
+
+**Files:**
+- Modify: `api/package.json` (`pdfkit` y `@types/pdfkit`)
 - Create: `api/src/lib/facturacion/plantillaRecibo.ts`
 - Create: `api/src/lib/facturacion/pdf.ts`
 - Test: `api/src/__tests__/facturacionPdf.test.ts`
 
 **Interfaces:**
 - Consumes: `PeriodoCalculado`, `ReciboCalculado` de Task 1.
-- Produces: `generarPdfRecibo(periodo: PeriodoCalculado, recibo: ReciboCalculado): Promise<Buffer>`; `plantillaRecibo.ts` contiene textos/etiquetas/estructura del recibo (sin datos personales reales).
+- Produces: `generarPdfRecibo(periodo:PeriodoCalculado, recibo:ReciboCalculado): Promise<Buffer>`; `plantillaRecibo.ts` contiene textos/etiquetas/estructura (sin datos personales reales).
 
-- [ ] **Step 1: Instalar dependencias y escribir tests de PDF**
+- [ ] **Step 1: Instalar dependencia y escribir tests**
 
 Run: `cd api && npm install pdfkit && npm install -D @types/pdfkit`
-Test: generar PDF con fixture sintético y comprobar: buffer empieza por `%PDF`; texto extraído/contenido contiene cabecera de recibo, `id_factura`, piso, nombre, fechas, coeficiente, contador, conceptos `Término Fijo`, `Calefacción`, `Refrigeración`, `ACS`, `Agua Caliente (ACS)`, total con importe formateado y bloque de lecturas/explicación. Verificar que los valores coinciden con el `ReciboCalculado` y que no aparece el texto literal de marcadores (`_nombre_`, `_importe_..._`). Usar datos de prueba anonimizados.
+Test: fixture sintético con nombre con `ñ`/tildes y moneda `€`; extraer texto del PDF con `pdf-parse` (importando `pdf-parse/lib/pdf-parse.js` como en el resto del repo) y comprobar `%PDF`, cabecera, `id_factura`, piso, nombre, fechas, coeficiente, contador, `Término Fijo`, `Calefacción`, `Refrigeración`, `ACS`, `Agua Caliente (ACS)`, total, importes/consumos formateados, bloque de lecturas/explicación y que no aparecen marcadores literales `_nombre_`, `_importe_..._`. Verificar que `€`, `ñ` y tildes se extraen correctamente; si la fuente estándar no los soporta, incluir una TTF libre en el repo.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
 Run: `cd api && npm test -- src/__tests__/facturacionPdf.test.ts`
 Expected: FAIL.
 
-- [ ] **Step 3: Implementar plantilla y generador**
+- [ ] **Step 3: Implementar `plantillaRecibo.ts` y `pdf.ts`**
 
-Dibujar con `pdfkit` (Helvetica/Times con soporte de acentos/euro y salto de página si hace falta) las secciones del recibo actual: cabecera, datos del titular/piso, tabla de conceptos, total, lecturas inicial/final, importe eléctrico general y explicación; formatear importes con coma decimal y `€`; el contenido debe cubrir los 35 campos que usaba la plantilla de Google Docs (incluidos `kwh_m3_calentar_acs`, `importe_m3_acs`, importes variables, fechas de lectura, `id_factura_electrica`).
+Dibujar con `pdfkit` las secciones del recibo actual: cabecera, datos del titular/piso, tabla de conceptos, total, lecturas inicial/final, importe eléctrico general y explicación; cubrir los 35 campos de la plantilla de Google Docs; formato europeo de importes.
 
 - [ ] **Step 4: Ejecutar tests y tipos**
 
@@ -276,21 +347,21 @@ git add api/package.json api/package-lock.json api/src/lib/facturacion/plantilla
 git commit -m "feat(api): genera PDF de recibo de aerotermia"
 ```
 
-### Task 6: Excel resumen por periodo
+### Task 8: Excel resumen por periodo
 
 **Files:**
-- Modify: `api/package.json` (añadir `exceljs`)
+- Modify: `api/package.json` (`exceljs`)
 - Create: `api/src/lib/facturacion/excel.ts`
 - Test: `api/src/__tests__/facturacionExcel.test.ts`
 
 **Interfaces:**
 - Consumes: `PeriodoCalculado`, `ReciboCalculado`.
-- Produces: `generarExcelResumen(periodo: PeriodoCalculado): Promise<Buffer>`.
+- Produces: `generarExcelResumen(periodo:PeriodoCalculado): Promise<Buffer>`.
 
 - [ ] **Step 1: Instalar dependencia y escribir test**
 
 Run: `cd api && npm install exceljs`
-Test: cargar buffer con `ExcelJS.Workbook`; comprobar hoja `Resumen`; primera columna de cabecera `piso`, segunda total a cobrar (`importe_total` o etiqueta acordada `Total a cobrar`) y que las filas tienen el piso y total exactos, además de consumos/importes del periodo. Comprobar que las dos primeras columnas siguen siendo piso y total aunque se añadan columnas al final.
+Test: cargar buffer con `ExcelJS.Workbook`; hoja `Resumen`; cabecera primera `piso`, segunda `Total a cobrar`; filas con piso/total exactos y consumos/importes; comprobar que las dos primeras columnas siguen siendo piso y total aunque se añadan columnas al final.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
@@ -299,7 +370,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implementar `generarExcelResumen`**
 
-Usar `ExcelJS`, hoja `Resumen`, cabeceras en orden: `piso`, `Total a cobrar`, y después `nombre`, `email`, `coeficiente_vivienda`, `porcentaje_coeficiente_vivienda`, `kwh_calor`, `kwh_frio`, `m3_acs`, `kwh_acs`, `importe_fijo`, `importe_variable_calor`, `importe_variable_frio`, `importe_variable_acs`, `importe_acs`, `importe_total`, `drive_file_id` (las columnas posteriores pueden evolucionar). Formatear importes a 2 decimales y devolver `Buffer`.
+Orden de columnas: `piso`, `Total a cobrar` (`importe_total`), y después `nombre`, `email`, `coeficiente_vivienda`, `porcentaje_coeficiente_vivienda`, `kwh_calor`, `kwh_frio`, `m3_acs`, `kwh_acs`, `importe_fijo`, `importe_variable_calor`, `importe_variable_frio`, `importe_variable_acs`, `importe_acs`, `importe_total`, `drive_file_id`; formato de importes a 2 decimales; devolver Buffer.
 
 - [ ] **Step 4: Ejecutar tests y tipos**
 
@@ -313,24 +384,24 @@ git add api/package.json api/package-lock.json api/src/lib/facturacion/excel.ts 
 git commit -m "feat(api): genera Excel resumen de facturación"
 ```
 
-### Task 7: Utilidades de Drive para facturación
+### Task 9: Utilidades de Drive para facturación
 
 **Files:**
 - Modify: `api/src/lib/googleDrive.ts`
 - Create: `api/src/lib/facturacion/drive.ts`
-- Test: `api/src/__tests__/facturacionDrive.test.ts` (extender `googleDrive.test.ts` si se prefiere)
+- Test: `api/src/__tests__/facturacionDrive.test.ts`
 
 **Interfaces:**
 - Consumes: `getAuth`/Drive de `googleDrive.ts`.
 - Produces:
-  - `subirArchivoDrive(buffer: Buffer, nombre: string, carpetaId: string, mimeType: string): Promise<string>`
-  - `buscarArchivoEnCarpeta(nombre: string, carpetaId: string): Promise<string | null>`
-  - `eliminarArchivoDrive(fileId: string): Promise<void>` (reutiliza `deleteFile`)
-  - En `facturacion/drive.ts`: `subirPdfRecibo(buffer, nombre, carpetaId)`, `subirExcelResumen(buffer, nombre, carpetaId)`, `carpetaFacturacionPeriodo(numeroFactura: string, carpetaPadreId?: string)` usando `ensureFolderPath(['Facturacion aerotermia', numeroFactura])`.
+  - `subirArchivoDrive(buffer:Buffer, nombre:string, carpetaId:string, mimeType:string): Promise<string>`
+  - `buscarArchivoEnCarpeta(nombre:string, carpetaId:string): Promise<string|null>`
+  - `actualizarContenidoArchivoDrive(fileId:string, buffer:Buffer, mimeType:string): Promise<void>` (para reintentos/reemisión determinista)
+  - En `facturacion/drive.ts`: `carpetaFacturacionPeriodo(numeroFactura:string, carpetaPadreId?:string): Promise<string>` usando `ensureFolderPath(['Facturacion aerotermia', numeroFactura])`, `subirPdfRecibo`, `subirExcelResumen`, `actualizarPdfRecibo`, `actualizarExcelResumen`.
 
 - [ ] **Step 1: Escribir tests con googleapis mockeado**
 
-Extender `googleDrive.test.ts`/crear test: `subirArchivoDrive` crea archivo con `parents`, `mimeType` y nombre; `buscarArchivoEnCarpeta` escapa comillas y devuelve id/null; `ensureFolderPath` resuelve carpeta del periodo; `eliminarArchivoDrive` llama a delete; errores de Drive se propagan.
+`subirArchivoDrive` crea con `parents`, `name` y `mimeType`; `buscarArchivoEnCarpeta` escapa comillas y devuelve id/null; `actualizarContenidoArchivoDrive` llama a `files.update` con `media`; `ensureFolderPath` crea/resuelve carpeta del periodo; errores se propagan.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
@@ -339,7 +410,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implementar utilidades**
 
-Reutilizar `getDrive`/`escapeDriveQueryValue` (exportarlo si hace falta); `uploadPDFToFolder` puede delegar en `subirArchivoDrive` sin romper tests existentes. `buscarArchivoEnCarpeta` debe devolver `files[0]?.id ?? null`; `ensureFolderPath` cachea tramos (cuidado: en tests limpiar caché si se añade helper `limpiarCacheCarpetas` o no exponer; no romper `googleDrive.test` existente).
+Reutilizar `getDrive`/`escapeDriveQueryValue`; mantener compatibilidad de `uploadPDF`/`uploadFacturaPDF` existentes.
 
 - [ ] **Step 4: Ejecutar tests y tipos**
 
@@ -353,45 +424,7 @@ git add api/src/lib/googleDrive.ts api/src/lib/facturacion/drive.ts api/src/__te
 git commit -m "feat(api): añade utilidades de Drive para facturación"
 ```
 
-### Task 8: Correos con adjuntos y plantillas de facturación
-
-**Files:**
-- Modify: `api/src/lib/email.ts`
-- Create: `api/src/lib/facturacion/correos.ts`
-- Test: `api/src/__tests__/facturacionCorreos.test.ts`
-
-**Interfaces:**
-- Consumes: `config.smtpUser`, `config.smtpPass`, `config.adminEmail`, `config.mockEmail`; `nodemailer` transporter existente.
-- Produces:
-  - `enviarCorreoConAdjuntos(mensaje: { to:string; subject:string; text:string; html:string; attachments:{filename:string; content:Buffer; contentType:string}[]; cc?:string; replyTo?:string }): Promise<void>` en `email.ts` (si `config.mockEmail`, empujar a `sentEmails` o no llamar a SMTP; extender `SentEmail` con adjuntos/email metadata opcional sin romper tests existentes).
-  - En `correos.ts`: `enviarReciboVecino(recibo: ReciboCalculado, pdf: Buffer, periodo: PeriodoCalculado): Promise<void>` y `enviarResumenAdmin(periodo: PeriodoCalculado, excel: Buffer): Promise<void>`, con asuntos/cuerpos equivalentes al export de n8n, `cc`/replyTo desde `config.facturacionAdminCc`/`facturacionAdminEmail` (fallbacks documentados), y sin direcciones hardcodeadas.
-
-- [ ] **Step 1: Escribir tests**
-
-Verificar: con `mockEmail=true` no se llama a `sendMail` y se registra en `sentEmails`; con adjuntos se llama a `transporter.sendMail` con `attachments` correctos; `enviarReciboVecino` usa subject `Recibo Aerotermia <id> del piso <piso>` y adjunta PDF; `enviarResumenAdmin` usa asunto `Recibos Aerotermia - <id>` y adjunta Excel; `cc`/replyTo salen de config; sin `email`/`enviar_email=false` no se envía recibo (la función devuelve sin enviar).
-
-- [ ] **Step 2: Ejecutar y ver que falla**
-
-Run: `cd api && npm test -- src/__tests__/facturacionCorreos.test.ts`
-Expected: FAIL.
-
-- [ ] **Step 3: Implementar `email.ts` y `correos.ts`**
-
-Exportar `transporter` o añadir la función sin romper `sendInviteEmail`/`sendResetEmail`; actualizar `src/api/client.ts`? No, esto es API. En `correos.ts` importar plantillas de textos desde `plantillaCorreo.ts` o constantes locales; no incluir datos personales reales.
-
-- [ ] **Step 4: Ejecutar tests y tipos**
-
-Run: `cd api && npm test -- src/__tests__/facturacionCorreos.test.ts && npx tsc --noEmit`
-Expected: PASS.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add api/src/lib/email.ts api/src/lib/facturacion/correos.ts api/src/__tests__/facturacionCorreos.test.ts
-git commit -m "feat(api): añade correos de facturación con adjuntos"
-```
-
-### Task 9: Métricas y servicio de emisión de un periodo
+### Task 10: Métricas y servicio de emisión (sin correos)
 
 **Files:**
 - Modify: `api/src/lib/metrics.ts`
@@ -399,19 +432,19 @@ git commit -m "feat(api): añade correos de facturación con adjuntos"
 - Test: `api/src/__tests__/facturacionEmision.test.ts`
 
 **Interfaces:**
-- Consumes: repositorio Task 3, `generarPdfRecibo`, `generarExcelResumen`, utilidades Drive Task 7, `correos.ts` Task 8, `config.envioEmailActivo` (desde parámetros).
+- Consumes: repositorio Task 6, `generarPdfRecibo`, `generarExcelResumen`, Drive Task 9, `config.facturacionAdminEmail`/`facturacionAdminCc` de Task 11 (o función de comprobación de destinatario administrador inyectada).
 - Produces:
   - Métricas: `facturacionPeriodosTotal{outcome}`, `facturacionIncidenciasTotal{codigo}`, `facturacionRecibosTotal{outcome}`, `facturacionReemisionesTotal{outcome}`, `facturacionConfigTotal{action}`.
-  - `emitirPeriodo(periodoId: string, deps?: DepsEmision): Promise<{ ok:boolean; error?:string }>`: carga periodo/recibos, crea/reutiliza carpeta Drive `Facturacion aerotermia/<numero_factura>`, genera Excel y sube si falta, genera/sube PDFs de recibos si falta (reutiliza `drive_file_id`), actualiza `drive_file_id`, guarda folder/excel, marca `emitido` o `error` (sin tocar importes). Si el periodo ya está `emitido`, solo procesa correos si `envio_email_activo` y hay `pendiente`/`error` por debajo de `maxIntentosEmail`.
+  - `emitirPeriodo(periodoId:string, deps?:DepsEmision): Promise<{ok:boolean; error?:string}>`: carga periodo/recibos; crea/reutiliza `facturacionPeriodos`; sube Excel y PDFs con nombres deterministas reutilizando `drive_file_id`; guarda folder/excel/file ids; marca `emitido` o `error`. Con `envioEmailActivo=false` marca elegibles `omitido`, no elegibles `no_aplica` y resumen admin `omitido`/`no_aplica` mediante `marcarCorreosOmitidosPeriodo`, sin llamar a SMTP. Si estado `emitido`, no recalcula importes.
 
 - [ ] **Step 1: Escribir tests de emisión**
 
-Inyectar repositorio/Drive/PDF/Excel/correos mockeados. Verificar:
+Con repo/Drive/PDF/Excel mockeados:
 - periodo `calculado` sin PDFs genera Excel+PDFs, sube con nombres deterministas y marca `emitido`;
-- reintento con PDFs ya subidos no vuelve a subirlos (usa `drive_file_id` existente);
-- fallo de Drive en un recibo deja periodo `error`, no marca `emitido`, no envía correos;
-- con `envioEmailActivo=false` no se llama a correos y los recibos elegibles quedan `omitido` (no `pendiente`);
-- con `envioEmailActivo=true` envía recibo a elegibles, resumen admin, actualiza estados `enviado`/`error` y no reenvía `enviado`/`omitido`; respeta `email_intentos < maxIntentosEmail`.
+- reintento con PDFs ya subidos no vuelve a subirlos;
+- fallo de Drive en un recibo deja periodo `error`, no marca `emitido` ni borra los PDFs existentes;
+- con `envioEmailActivo=false`: recibos elegibles `omitido`, no elegibles `no_aplica`, resumen admin `omitido` si hay destinatario configurado y `no_aplica` si no; **no existe ninguna llamada a SMTP**;
+- los totales/importes no se recalculan al reintentar.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
@@ -420,7 +453,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implementar métricas y `emitirPeriodo`**
 
-Añadir counters a `metrics.ts` con prefijo `dashboard_` y labels bajos; `outcome` valores acotados. Implementar `emision.ts` con `DepsEmision` inyectables (`repositorio`, `drive`, `pdf`, `excel`, `correos`, `logger`) para tests; usar `Promise` secuencial o concurrencia limitada (máx. 4 subidas) sin bloquear el lock de la tarea.
+Counters con prefijo `dashboard_` y labels acotados. `DepsEmision` inyectable para tests; concurrencia limitada (máx. 4 subidas); logs con `job`, `periodo`, `recibo` y error sin datos sensibles.
 
 - [ ] **Step 4: Ejecutar tests y tipos**
 
@@ -431,117 +464,72 @@ Expected: PASS.
 
 ```bash
 git add api/src/lib/metrics.ts api/src/lib/facturacion/emision.ts api/src/__tests__/facturacionEmision.test.ts
-git commit -m "feat(api): emite recibos de facturación y añade sus métricas"
+git commit -m "feat(api): emite recibos de facturación y métricas"
 ```
 
-### Task 10: Servicio de reemisión manual y reintento de correos
-
-**Files:**
-- Create: `api/src/lib/facturacion/reemision.ts`
-- Test: `api/src/__tests__/facturacionReemision.test.ts`
-
-**Interfaces:**
-- Consumes: repositorio Task 3, `calcularPeriodo`, `emitirPeriodo`, métricas Task 9.
-- Produces:
-  - `procesarReemisionesPendientes(deps?: DepsReemision): Promise<{ ok:number; errores:number }>`
-  - `procesarPeriodoReemision(periodo: PeriodoGuardado, deps?: DepsReemision): Promise<{ ok:boolean; error?:string }>`
-
-- [ ] **Step 1: Escribir tests**
-
-Casos:
-- periodo con `reemision_pendiente=true`: recalcula con configuración/vecinos/lecturas actuales, sube PDFs/Excel nuevos con sufijo `_v2` (sin pisar archivos antiguos), actualiza periodo y recibos, borra archivos antiguos best-effort, guarda `reemitido_at`/incrementa `reemisiones` y limpia error;
-- si la validación falla (lectura incompleta) o Drive falla, deja intactos periodo/recibos/archivos anteriores y guarda `reemision_error`;
-- con `reenviar_email=false` no toca estados de correo; con `true` y envío activo reencola elegibles y resumen; con envío inactivo no llama a SMTP;
-- métrica `facturacionReemisionesTotal{outcome}` ok/error.
-
-- [ ] **Step 2: Ejecutar y ver que falla**
-
-Run: `cd api && npm test -- src/__tests__/facturacionReemision.test.ts`
-Expected: FAIL.
-
-- [ ] **Step 3: Implementar servicio de reemisión**
-
-Reutilizar cálculo puro; para subida usar nombres `<base>_v<n>`; primero generar/subir todo a archivos nuevos; después transacción de actualización; después borrar antiguos; cualquier error previo a transacción limpia lo subido y llama a `marcarReemisionError`.
-
-- [ ] **Step 4: Ejecutar tests y tipos**
-
-Run: `cd api && npm test -- src/__tests__/facturacionReemision.test.ts && npx tsc --noEmit`
-Expected: PASS.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add api/src/lib/facturacion/reemision.ts api/src/__tests__/facturacionReemision.test.ts
-git commit -m "feat(api): implementa reemisión manual y reintento de envíos"
-```
-
-### Task 11: Orquestador de la tarea y planificador
+### Task 11: Orquestador, planificador, lock compartido y generador
 
 **Files:**
 - Create: `api/src/lib/facturacion/servicio.ts`
 - Create: `api/src/scripts/facturacionGenerar.ts`
-- Modify: `api/src/lib/tareas.ts`
-- Modify: `api/package.json` (script `facturacion:generar`)
-- Modify: `api/src/config.ts`/`api/src/index.ts` (valores `FACTURACION_FUENTE_RECIBOS`, `FACTURACION_ADMIN_EMAIL`, `FACTURACION_ADMIN_CC`)
-- Test: `api/src/__tests__/facturacionServicio.test.ts`
-- Modify tests: `api/src/__tests__/tareas.test.ts`, `api/src/__tests__/config.test.ts`, `api/src/__tests__/schedulerCaptura.test.ts` si aplica
+- Modify: `api/src/lib/scheduler.ts` (helper `conLockDeTarea(nombre, fn)` reutilizable)
+- Modify: `api/src/lib/tareas.ts` (registrar `facturacion-aerotermia` con cron `0 8 * * *`)
+- Modify: `api/src/config.ts`/`api/src/index.ts` (`facturacionFuenteRecibos` desde `FACTURACION_FUENTE_RECIBOS` default `legacy`, `facturacionAdminEmail`, `facturacionAdminCc`)
+- Modify: `api/package.json` (script `facturacion:generar`; en prod `node dist/scripts/facturacionGenerar.js`)
+- Test: `api/src/__tests__/facturacionServicio.test.ts`, `api/src/__tests__/facturacionGenerar.test.ts`, modificar `tareas.test.ts`/`config.test.ts`
 
 **Interfaces:**
-- Consumes: Task 1–10.
+- Consumes: Task 1/2/5/6/10.
 - Produces:
-  - `procesarFacturacionAerotermia(deps?: DepsServicioFacturacion): Promise<ResumenFacturacion>`: carga config; lista facturas facturables; para cada factura sin periodo calcula (config vigente) y guarda periodo/recibo o incidencia; procesa periodos pendientes de emisión; si envío activo procesa pagos/correos pendientes; procesa reemisiones pendientes; devuelve contadores y lanza error al final si quedó alguna incidencia o error de emisión/reemisión.
-  - En `tareas.ts`: registrar tarea `{ nombre:'facturacion-aerotermia', expresion:'0 8 * * *', handler: () => procesarFacturacionAerotermia() }` cuando `schedulerEnabled` (independiente de credenciales Datadis/IMAP); exportar `registrarTareas` actualizado sin romper firmas existentes.
-  - En `api/src/config.ts`: `facturacionFuenteRecibos: 'legacy'|'nueva'` desde `FACTURACION_FUENTE_RECIBOS` (default `legacy`), `facturacionAdminEmail`, `facturacionAdminCc`; `api/src/index.ts` pasa nuevos campos si son necesarios.
+  - `procesarFacturacionAerotermia(deps?:DepsServicioFacturacion): Promise<ResumenFacturacion>`: carga config; lista facturas facturables; para cada una sin periodo calcula con config y guarda periodo/recibos o incidencia; procesa periodos pendientes de emisión; devuelve resumen y lanza error al final si queda incidencia o error de emisión/reemisión.
+  - `conLockDeTarea(nombre:string, fn:()=>Promise<void>, deps?:{pool?:Pool}): Promise<boolean>` que toma el mismo advisory lock `pg_try_advisory_lock(hashtext('dashboard-tareas'), hashtext(nombre))`, libera siempre y devuelve `false` si está ocupado.
+  - `facturacionGenerar.ts` usa `conLockDeTarea('facturacion-aerotermia', ...)`; si el lock está ocupado imprime mensaje claro y sale con código distinto de 0 sin tocar Drive.
 
-- [ ] **Step 1: Escribir tests del orquestador**
+- [ ] **Step 1: Escribir tests del orquestador, lock y config**
 
-Mocks de repositorio/calculo/emision/reemision. Verificar orden y estados: factura nueva válida crea periodo+recibos y elimina incidencia; factura bloqueada guarda incidencia y no crea periodo; factura ya con periodo no se recalcula; al final lanza error si hay incidencias/errores; con `envioEmailActivo=false` no procesa correos; con `true` procesa periodos con correos pendientes; procesa reemisiones pendientes una vez. Test de `registrarTareas` verifica que la tarea aparece con `SCHEDULER_ENABLED=true` aunque no haya Datadis/IMAP.
+Cubrir: factura válida crea periodo/recibos y borra incidencia; bloqueada guarda incidencia y no crea periodo; periodo existente no se recalcula; incidencia/error de emisión hacen terminar en error tras procesar el resto; con `envioEmailActivo=false` no se envía nada (no hay cliente SMTP en deps); tarea registrada aunque no haya credenciales Datadis/IMAP; config inválida de `FACTURACION_FUENTE_RECIBOS` falla en `validateConfig`; `conLockDeTarea` devuelve false si lock ocupado y el script `facturacionGenerar` no ejecuta el servicio en ese caso.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
-Run: `cd api && npm test -- src/__tests__/facturacionServicio.test.ts src/__tests__/tareas.test.ts`
+Run: `cd api && npm test -- src/__tests__/facturacionServicio.test.ts src/__tests__/facturacionGenerar.test.ts src/__tests__/tareas.test.ts src/__tests__/config.test.ts`
 Expected: FAIL.
 
-- [ ] **Step 3: Implementar servicio y registro**
+- [ ] **Step 3: Implementar**
 
-El orquestador debe ser idempotente: consultar `listarEstadoFacturacion`/repositorio antes de crear; los errores por factura no abortan el resto; terminar en error solo tras procesar todo. `tareas.ts` mantiene guardas de Datadis/IMAP y añade la nueva tarea sin cambios incompatibles. El script `facturacionGenerar.ts` llama a `procesarFacturacionAerotermia()`, imprime el resumen, cierra `pool` y sale con 0/1.
+El orquestador es idempotente y no aborta el resto ante error de una factura; al final agrega errores y lanza un error con resumen. Registrar la tarea sin guardas de credenciales ajenas. `conLockDeTarea` usa `pool.connect()` y libera/cierra igual que `scheduler.ejecutar`.
 
 - [ ] **Step 4: Ejecutar tests y tipos**
 
-Run: `cd api && npm test -- src/__tests__/facturacionServicio.test.ts src/__tests__/tareas.test.ts src/__tests__/config.test.ts src/__tests__/schedulerCaptura.test.ts && npx tsc --noEmit`
+Run: `cd api && npm test -- src/__tests__/facturacionServicio.test.ts src/__tests__/facturacionGenerar.test.ts src/__tests__/tareas.test.ts src/__tests__/config.test.ts && npx tsc --noEmit`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add api/src/lib/facturacion/servicio.ts api/src/scripts/facturacionGenerar.ts api/src/lib/tareas.ts api/src/config.ts api/src/index.ts api/package.json api/src/__tests__/facturacionServicio.test.ts api/src/__tests__/tareas.test.ts api/src/__tests__/config.test.ts
-git commit -m "feat(api): registra la tarea de facturación de aerotermia"
+git add api/src/lib/facturacion/servicio.ts api/src/scripts/facturacionGenerar.ts api/src/lib/scheduler.ts api/src/lib/tareas.ts api/src/config.ts api/src/index.ts api/package.json api/src/__tests__/facturacionServicio.test.ts api/src/__tests__/facturacionGenerar.test.ts api/src/__tests__/tareas.test.ts api/src/__tests__/config.test.ts
+git commit -m "feat(api): orquesta y programa la facturación de aerotermia"
 ```
 
-## Fase 3 · API de administración y lectura
-
-### Task 12: Rutas de administración de facturación
+### Task 12: API de administración de facturación (fase 2)
 
 **Files:**
 - Create: `api/src/routes/adminFacturacion.ts`
 - Modify: `api/src/app.ts`
-- Modify: `api/src/lib/auditoria.ts` (añadir `'facturacion'` a `AuditEntityType` si hace falta)
+- Modify: `api/src/lib/auditoria.ts` (añadir `'facturacion'` a `AuditEntityType`)
 - Test: `api/src/__tests__/adminFacturacion.test.ts`
 
 **Interfaces:**
-- Consumes: `validarParametrosFacturacion`, repositorio Task 3, `planificador` singleton y tarea `facturacion-aerotermia` para encolar trabajos.
-- Produces endpoints:
+- Consumes: Task 3/4/5/6/11.
+- Produces endpoints (sin correos/reemisión todavía):
   - `GET /api/admin/facturacion/config` (directiva/admin)
-  - `PUT /api/admin/facturacion/config` (admin; valida línea existente `tipo='electricidad'`, guarda, audita `facturacion.config`, métrica `facturacionConfigTotal`)
-  - `GET /api/admin/facturacion/periodos?estado=&limite=` (directiva/admin)
+  - `PUT /api/admin/facturacion/config` (admin; valida línea `tipo='electricidad'`, guarda, audita `facturacion.config`, métrica `facturacionConfigTotal`; en fase 2 rechaza `envioEmailActivo=true` con 400 hasta fase 4)
+  - `GET /api/admin/facturacion/periodos?estado=&limite=` (directiva/admin; incluye incidencias/pendientes)
   - `GET /api/admin/facturacion/periodos/:id` (directiva/admin)
-  - `GET /api/admin/facturacion/resumen` (directiva/admin)
-  - `POST /api/admin/facturacion/periodos/:id/reintentar-envios` (admin; exige envío activo, audita `facturacion.reintentar_envios`, encola tarea si hay cambios)
-  - `POST /api/admin/facturacion/periodos/:id/reemitir` (admin; body `motivo?:string`, `reenviar_email?:boolean`; audita `facturacion.reemitir`, marca pendiente y encola tarea; 409 si ya pendiente/estado inválido)
+  - `GET /api/admin/facturacion/resumen` (directiva/admin; para `/admin/estado`)
 
-- [ ] **Step 1: Escribir tests de rutas con supertest**
+- [ ] **Step 1: Escribir tests de rutas**
 
-Mockear `db`/repositorio/auditoría/planificador como en `adminReglasCorreo.test.ts`. Cubrir: 401 sin token, 403 para directiva en escritura y para usuario; GET config/resumen/periodos permitido a directiva; PUT valida y guarda + audita + métrica; 400 para parámetros inválidos/línea inexistente; GET periodos acepta filtros y limita; detalle 404 si no existe; reintentar-envios 409 si envío desactivado, audita y encola; reemitir valida body, 409 estado/pendiente, audita y encola; id no UUID → 404.
+Mockear repositorio/auditoría/planificador. Cubrir 401/403 (directiva no escribe, usuario no lee), GET config/resumen/periodos, PUT validaciones + auditoría + métrica, PUT con `envioEmailActivo:true` rechazado en fase 2, filtros de periodos, 404 UUID inexistente, errores 500 controlados, logs sin secretos.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
@@ -550,7 +538,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implementar rutas y montar en `app.ts`**
 
-Seguir el patrón de `routes/adminReglasCorreo.ts` y `routes/estado.ts`: `authMiddleware`, `requireRole('directiva','admin')`/`requireAdmin`, `rateLimit` para POST; logs con `logger.error({err,...})`; respuestas 400/404/409 claras; para encolar usar helper seguro que busca la tarea en `planificador.tareas()` y llama `planificador.ejecutar` sin romper si no está registrada; no devolver datos personales innecesarios en logs.
+Patrón de `adminReglasCorreo.ts`: `authMiddleware`, `requireRole`, `requireAdmin`, `rateLimit` en escritura; no exponer datos personales en logs.
 
 - [ ] **Step 4: Ejecutar tests y tipos**
 
@@ -564,75 +552,22 @@ git add api/src/routes/adminFacturacion.ts api/src/app.ts api/src/lib/auditoria.
 git commit -m "feat(api): añade endpoints de administración de facturación"
 ```
 
-### Task 13: Lectura de recibos desde las tablas nuevas (`FACTURACION_FUENTE_RECIBOS`)
-
-**Files:**
-- Create: `api/src/lib/facturacion/lectura.ts`
-- Modify: `api/src/routes/facturas.ts`
-- Modify: `api/src/routes/adminAerotermia.ts`
-- Modify: `api/src/routes/admin.ts`
-- Modify: `api/src/config.ts` (ya en Task 11; completar validación del valor `legacy|nueva`)
-- Test: `api/src/__tests__/facturacionLectura.test.ts`, actualizar `routes.test.ts`, `adminAerotermia.test.ts`
-
-**Interfaces:**
-- Consumes: `config.facturacionFuenteRecibos`, repositorio/tablas nuevas, `getPDFStream`.
-- Produces:
-  - `listarFacturasPisoNueva(piso: string): Promise<FacturaApi[]>`
-  - `obtenerFacturaDescargaNueva(idFactura:string, piso?:string|null, esAdmin?:boolean): Promise<{piso:string; driveFileId:string|null}|null>`
-  - `listarFacturasAdminNueva(): Promise<FacturaAdmin[]>`
-  - `obtenerDetalleFacturasAdminNueva(idFactura:string): Promise<FacturaDetalleAdmin[]>`
-  - `obtenerCopNueva(): Promise<CopFila[]>`
-  - `listarFacturasVecinoAdminNueva(piso:string): Promise<FacturaAdmin[]>`
-- Las respuestas mantienen exactamente los alias y tipos de la API actual (`id_factura`, `periodo`, `fecha_factura_inicio/fin`, `importe_total`, `importe_fijo`, consumos, importes variables, `tiene_pdf`, etc.). En `nueva`, `id_factura` es `facturacion_recibos.id_factura`, `piso` de recibo, `fecha_factura_inicio/fin` de `facturacion_periodos.fecha_inicio/fecha_fin` (fechas derivadas) y `drive_file_id` del recibo; el COP usa `facturacion_recibos`/`periodos` y `facturas_suministro.consumo`.
-
-- [ ] **Step 1: Escribir tests de contrato en ambos modos**
-
-Con mocks de `query` y mutando `config.facturacionFuenteRecibos`:
-- modo `legacy` mantiene las consultas actuales (tests existentes en verde);
-- modo `nueva`: `GET /api/facturas` consulta tablas nuevas y devuelve mismos campos; usuario solo ve su piso y admin/directiva pueden usar `?piso=`;
-- descarga en nueva por `id_factura` busca recibo y piso, 404 si no pertenece o no tiene PDF; al descargar cuenta métrica;
-- `GET /api/admin/aerotermia/facturas`, detalle, descarga, `/admin/vecinos/:piso/facturas` y COP funcionan en `nueva`; COP calcula térmica/eléctrica y devuelve null si consumo 0;
-- `config.facturacionFuenteRecibos` inválido falla al validar o se normaliza a `legacy` (documentar la opción elegida; preferible error de arranque en `validateConfig`).
-
-- [ ] **Step 2: Ejecutar y ver que falla**
-
-Run: `cd api && npm test -- src/__tests__/facturacionLectura.test.ts`
-Expected: FAIL.
-
-- [ ] **Step 3: Implementar `lectura.ts` y ramas en las rutas**
-
-Mantener las consultas legacy intactas para no romper compatibilidad; factorizar el mapeo de campos para evitar divergencias. En `facturas.ts`/`adminAerotermia.ts`/`admin.ts` elegir la función según `config.facturacionFuenteRecibos === 'nueva'`. La descarga en `nueva` debe validar `recibo.id_factura` y `piso` igual que en legacy.
-
-- [ ] **Step 4: Ejecutar tests, tipos y build**
-
-Run: `cd api && npm test -- src/__tests__/facturacionLectura.test.ts src/__tests__/routes.test.ts src/__tests__/adminAerotermia.test.ts src/__tests__/facturacionSuministros.test.ts && npx tsc --noEmit`
-Expected: PASS.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add api/src/lib/facturacion/lectura.ts api/src/routes/facturas.ts api/src/routes/adminAerotermia.ts api/src/routes/admin.ts api/src/config.ts api/src/__tests__/facturacionLectura.test.ts
-git commit -m "feat(api): lee recibos de facturación desde las tablas nuevas"
-```
-
-## Fase 4 · Web de administración
-
-### Task 14: Página `/admin/facturacion`
+### Task 13: Página `/admin/facturacion` (fase 2)
 
 **Files:**
 - Create: `src/pages/AdminFacturacionPage.tsx`
 - Create: `src/pages/AdminFacturacionPage.test.tsx`
 - Modify: `src/App.tsx`
 - Modify: `src/lib/nav.ts`
-- Modify: `src/components/Sidebar.test.tsx` si el snapshot/lista de nav lo requiere
+- Modify: `src/components/Sidebar.test.tsx` si hace falta
 
 **Interfaces:**
-- Consumes: `GET/PUT /admin/facturacion/config`, `GET /admin/facturacion/periodos`, `GET /admin/facturacion/periodos/:id`, `POST /admin/facturacion/periodos/:id/reintentar-envios`, `POST /admin/facturacion/periodos/:id/reemitir`, `apiFetch` y `useAuthStore` (rol admin/directiva).
-- Produces: página y entrada `Facturación` en `ADMIN_NAV` con ruta protegida `requiredRole={['directiva','admin']}`.
+- Consumes: endpoints Task 12; `apiFetch`, `useAuthStore`.
+- Produces: página y entrada `Facturación` en `ADMIN_NAV` con ruta protegida `directiva`/`admin`; formulario de configuración sin interruptor de correo editable (muestra estado desactivado/pendiente fase 4) y tabla de periodos con estados/incidencias/errores; sin acciones de reemisión/reintento hasta fase 4.
 
-- [ ] **Step 1: Escribir tests de página con Testing Library**
+- [ ] **Step 1: Escribir tests**
 
-Mockear `apiFetch` y auth. Cubrir: directiva ve configuración y periodos pero no puede guardar editar/reemitir/reintentar; admin puede editar y guardar config con validación de campos; lista muestra estados `pendiente`, `calculado`, `emitido`, `error`, incidencia y error de correo; modal/botón Reemitir pide motivo y checkbox de reenvío (desactivado por defecto) y llama al endpoint; Reintentar envíos llama al endpoint; errores de API se muestran sin romper la página; estado vacío.
+Mockear `apiFetch` y auth. Directiva ve configuración/periodos sin acciones de edición; admin valida/guarda configuración numérica; lista muestra `pendiente`, `calculado`, `emitido`, `error`, incidencia y error de correo; estado vacío; error de API visible.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
@@ -641,7 +576,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implementar página y navegación**
 
-Seguir estilos/patrones de `AdminReglasCorreoPage.tsx` y `EstadoPage.tsx` (Tailwind, `glass`, `btn`, `eyebrow`, formularios accesibles con labels/aria). Formulario con todos los campos de `facturacion_config` y aviso claro de envío de correos activado/desactivado; tabla de periodos con acciones visibles solo a admin; modal/confirmación para reemisión. Añadir ruta en `App.tsx` y item en `ADMIN_NAV`.
+Seguir estilos/patrones de `AdminReglasCorreoPage.tsx` y `EstadoPage.tsx`; formulario accesible; añadir ruta en `App.tsx`, nav y (si aplica) test de Sidebar.
 
 - [ ] **Step 4: Ejecutar tests y build**
 
@@ -652,31 +587,31 @@ Expected: PASS.
 
 ```bash
 git add src/pages/AdminFacturacionPage.tsx src/pages/AdminFacturacionPage.test.tsx src/App.tsx src/lib/nav.ts src/components/Sidebar.test.tsx
-git commit -m "feat(web): página de administración de facturación de aerotermia"
+git commit -m "feat(web): página de administración de facturación"
 ```
 
-### Task 15: Sección de facturación en `/admin/estado`
+### Task 14: Sección de facturación en `/admin/estado`
 
 **Files:**
 - Modify: `src/pages/EstadoPage.tsx`
 - Modify: `src/__tests__/EstadoPage.test.tsx`
 
 **Interfaces:**
-- Consumes: `GET /admin/facturacion/resumen` (Task 12); `EstadoPage` mantiene fetch existente de `/admin/estado`.
-- Produces: tarjeta/sección **Facturación aerotermia** con última ejecución, pendientes/calculados/emitidos/bloqueados/errores, indicador de envío de correos y enlace a `/admin/facturacion`; la tarea `facturacion-aerotermia` seguirá apareciendo en la tabla de tareas existente.
+- Consumes: `GET /admin/facturacion/resumen` de Task 12.
+- Produces: tarjeta **Facturación aerotermia** con pendientes/calculados/emitidos/bloqueados/errores, indicador de envío de correos, enlace a `/admin/facturacion`; la tarea `facturacion-aerotermia` sale en la tabla de tareas existente.
 
-- [ ] **Step 1: Escribir/actualizar tests de `EstadoPage`**
+- [ ] **Step 1: Escribir/actualizar tests**
 
-Añadir mock de `/admin/facturacion/resumen` y comprobar: se pinta la sección con contadores y enlace; indicador de envío activado/desactivado; si el endpoint de resumen falla, la página sigue mostrando el estado de contadores/tareas sin romperse; sin permiso no se muestran acciones de admin (el botón existente de ejecutar tareas ya lo cubre).
+Añadir mock de `/admin/facturacion/resumen`: sección con contadores/enlace; indicador correos activado/desactivado; si el resumen falla, la página sigue funcionando; tests existentes de contadores/tareas sin cambios.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
 
 Run: `npm test -- src/__tests__/EstadoPage.test.tsx`
-Expected: FAIL (nueva sección no existe).
+Expected: FAIL.
 
-- [ ] **Step 3: Implementar carga y tarjeta**
+- [ ] **Step 3: Implementar carga aislada y tarjeta**
 
-Añadir estado local `resumenFacturacion` y fetch adicional con manejo de error aislado; renderizar tarjeta con iconos/tokens existentes y `<Link to="/admin/facturacion">`. No romper los tests existentes que mockean una sola respuesta.
+Fetch adicional con manejo de error propio; usar tokens/iconos existentes.
 
 - [ ] **Step 4: Ejecutar tests y build**
 
@@ -690,94 +625,384 @@ git add src/pages/EstadoPage.tsx src/__tests__/EstadoPage.test.tsx
 git commit -m "feat(web): muestra estado de facturación en el panel de sistema"
 ```
 
-## Fase 5 · Observabilidad, E2E y documentación
-
-### Task 16: Grafana y observabilidad local
+### Task 15: Lectura API desde tablas nuevas y contrato Home Assistant
 
 **Files:**
-- Modify: `grafana/observabilidad.json`
-- Modify: `AGENTS.md`/`README.md` si se añaden variables o flujos
-- Test: comprobación JSON + tests de métricas existentes (`api/src/__tests__/metrics.test.ts`, `metrics.routes.test.ts`)
+- Create: `api/src/lib/facturacion/lectura.ts`
+- Modify: `api/src/routes/facturas.ts`
+- Modify: `api/src/routes/adminAerotermia.ts`
+- Modify: `api/src/routes/admin.ts`
+- Test: `api/src/__tests__/facturacionLectura.test.ts`; actualizar `routes.test.ts`/`adminAerotermia.test.ts`
 
-**Interfaces:** sin interfaces públicas nuevas; consume los endpoints de Task 12 y las métricas de Task 9–10.
+**Interfaces:**
+- Consumes: `config.facturacionFuenteRecibos` (`legacy`|`nueva`), tablas nuevas, `getPDFStream`.
+- Produces:
+  - `listarFacturasPiso(piso:string): Promise<FacturaApi[]>`
+  - `obtenerFacturaDescarga(idFactura:string, piso?:string|null, esAdmin?:boolean): Promise<{piso:string; driveFileId:string|null}|null>`
+  - `listarFacturasAdmin(): Promise<FacturaAdmin[]>`
+  - `obtenerDetalleFacturasAdmin(idFactura:string): Promise<FacturaDetalleAdmin[]>`
+  - `obtenerCop(): Promise<CopFila[]>`
+  - `listarFacturasVecinoAdmin(piso:string): Promise<FacturaAdmin[]>`
+- En modo `nueva`: recibos/periodos nuevos; `id_factura`, `fecha_factura_inicio/fin`, importes/consumos, `tiene_pdf` y descarga; COP térmica desde recibos/periodos y eléctrica desde `facturas_suministro.consumo` (`unidad_consumo='kWh'`, factura de Aerotermia procesada; `null` si consumo nulo/0). Los nombres de campos y tipos deben ser **idénticos** a modo `legacy`.
 
-- [ ] **Step 1: Actualizar `grafana/observabilidad.json`**
+- [ ] **Step 1: Escribir tests de contrato diferencial**
 
-Añadir/quitar paneles para: `dashboard_facturacion_periodos_total{outcome}`, `dashboard_facturacion_incidencias_total{codigo}`, `dashboard_facturacion_recibos_total{outcome}`, `dashboard_facturacion_reemisiones_total{outcome}`, `dashboard_facturacion_config_total{action}` y `dashboard_tareas_*{job="facturacion-aerotermia"}`. Mantener JSON válido y el UID/estructura existente; verificar con `node -e "JSON.parse(require('fs').readFileSync('grafana/observabilidad.json','utf8'))"`.
+Con fixtures equivalentes en ambos modos: comparar conjunto de claves y tipo (`number`/`string`/`boolean`/`null`) de cada fila de `GET /api/facturas`; incluir los campos que consume Home Assistant (`importe_total`, `importe_fijo`, `kwh_calor`, `kwh_frio`, `kwh_acs`, `m3_acs`, `importe_calor`, `importe_frio`, `importe_variable_acs`, `importe_acs`, fechas e `id_factura`). Probar además: usuario solo ve su piso; admin/directiva `?piso=`; descarga 404 sin PDF o piso ajeno; y en modo `nueva` los endpoints admin/COP y `admin/vecinos/:piso/facturas`; en `legacy` las consultas actuales siguen intactas.
 
-- [ ] **Step 2: Revisar tests de métricas y documentar alertas**
+- [ ] **Step 2: Ejecutar y ver que falla**
+
+Run: `cd api && npm test -- src/__tests__/facturacionLectura.test.ts`
+Expected: FAIL.
+
+- [ ] **Step 3: Implementar `lectura.ts` y ramas en rutas**
+
+Mantener SQL legacy existente; elegir función según `config.facturacionFuenteRecibos === 'nueva'`; factorizar mapeo de respuesta; validar `FACTURACION_FUENTE_RECIBOS` en `config` (Task 11).
+
+- [ ] **Step 4: Ejecutar tests y tipos**
+
+Run: `cd api && npm test -- src/__tests__/facturacionLectura.test.ts src/__tests__/routes.test.ts src/__tests__/adminAerotermia.test.ts src/__tests__/facturasSuministros.test.ts && npx tsc --noEmit`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add api/src/lib/facturacion/lectura.ts api/src/routes/facturas.ts api/src/routes/adminAerotermia.ts api/src/routes/admin.ts api/src/__tests__/facturacionLectura.test.ts
+git commit -m "feat(api): lee recibos de facturación desde las tablas nuevas"
+```
+
+### Task 16: Grafana, métricas y documentación local
+
+**Files:**
+- Modify: `grafana/observabilidad.json` (solo añadir paneles nuevos; no eliminar paneles existentes)
+- Modify: `AGENTS.md`, `README.md` si cambian variables/convenciones
+- Test: `api/src/__tests__/metrics.test.ts`, `api/src/__tests__/metrics.routes.test.ts`
+
+**Interfaces:** consume las métricas de Task 10 y `dashboard_tareas_*`.
+
+- [ ] **Step 1: Añadir paneles y validar JSON**
+
+Añadir paneles para `dashboard_facturacion_periodos_total{outcome}`, `dashboard_facturacion_incidencias_total{codigo}`, `dashboard_facturacion_recibos_total{outcome}`, `dashboard_facturacion_reemisiones_total{outcome}`, `dashboard_facturacion_config_total{action}` y `dashboard_tareas_*{job="facturacion-aerotermia"}`. Verificar con `node -e "JSON.parse(require('fs').readFileSync('grafana/observabilidad.json','utf8'))"`. Las alertas de Grafana viven en el repo `EdificioElite/portainer-compose` (`monitoring/provisioning/alerting`); dejar el seguimiento/PR allí documentado en la PR, no inventar otro sitio.
+
+- [ ] **Step 2: Tests de métricas y documentación local**
 
 Run: `cd api && npm test -- src/__tests__/metrics.test.ts src/__tests__/metrics.routes.test.ts && npx tsc --noEmit`
-Expected: PASS. Documentar en la spec/PR las alertas propuestas (tarea con error/parada, incidencia/periodo bloqueado, reemisión fallida) para el repo de compose/Grafana.
+Expected: PASS. Documentar variables nuevas en `AGENTS.md`/README si aplica y dejar nota de alertas propuestas (tarea con error/parada, incidencia/bloqueo, reemisión fallida) en el PR/runbook.
 
 - [ ] **Step 3: Commit**
 
 ```bash
 git add grafana/observabilidad.json AGENTS.md README.md
-git commit -m "chore(observabilidad): añade paneles de facturación de aerotermia"
+git commit -m "chore(observabilidad): añade paneles de facturación"
 ```
 
-### Task 17: Seed y E2E de administración de facturación
+### Task 17: Seed, E2E y verificación Postgres real de fase 2
 
 **Files:**
 - Create: `docker/init/06-seed-facturacion.sql`
 - Modify: `docker/init.sh`
 - Create: `e2e/specs/admin-facturacion.spec.ts`
-- Modify: `e2e/fixtures/auth.ts` si hace falta helper
+- Modify: `e2e/fixtures/auth.ts` si hace falta
 
 **Interfaces:**
-- Consumes: migración 021, seed existente de `05-seed-facturas-suministro.sql`, rutas web de Task 14/15.
-- Produces: seed idempotente con un periodo `emitido` de ejemplo (o generado) y recibos para el piso `1A`/`2A`, con configuración visible; E2E que entra como admin y comprueba `/admin/facturacion` y `/admin/estado`.
+- Consumes: migración 021, seed `05-seed-facturas-suministro.sql`, web Tasks 13/14.
+- Produces: seed idempotente con configuración y un periodo/recibos de ejemplo para e2e; spec que verifica `/admin/facturacion` y la tarjeta de `/admin/estado`.
 
-- [ ] **Step 1: Escribir seed y spec E2E**
+- [ ] **Step 1: Crear seed E2E y spec**
 
-Seed idempotente (`ON CONFLICT DO NOTHING`) que puede insertar una factura de suministro ya existente y un `facturacion_periodos` + `facturacion_recibos` de ejemplo, o ejecutar el servicio; evitar datos personales reales. Spec: login admin, navegar a Facturación, ver configuración y periodo; guardar config (o validar campos), ver periodo en tabla; entrar a Estado y ver tarjeta Facturación; directiva no ve botones de edición/reemisión.
+Seed idempotente (`ON CONFLICT DO NOTHING`) con periodo emitido/recibos de ejemplo; sin datos personales reales. Spec admin: navega a `/facturacion`, ve configuración y periodo; directiva no ve controles de edición; `/admin/estado` muestra tarjeta Facturación.
 
-- [ ] **Step 2: Ejecutar E2E local**
+- [ ] **Step 2: Ejecutar E2E y verificar SQL real**
 
 Run: `npm run e2e:up && npm run e2e:test && npm run e2e:down`
-Expected: PASS (si el entorno Docker no está disponible, documentar el comando no ejecutado en el PR; no marcar como verificado).
+Expected: PASS. Esta ejecución aplica la migración 021 sobre Postgres real, siembra y verifica permisos/consultas/transacciones básicas. Si Docker no está disponible, dejar el comando pendiente documentado en la PR (no marcar como verificado).
 
 - [ ] **Step 3: Commit**
 
 ```bash
 git add docker/init/06-seed-facturacion.sql docker/init.sh e2e/specs/admin-facturacion.spec.ts
-git commit -m "test(e2e): añade seed y prueba de facturación de aerotermia"
+git commit -m "test(e2e): añade seed y prueba de facturación"
 ```
 
-### Task 18: Documentación interna (`EdificioElite/docs`) y verificación final
+### Task 18: Documentación de fase 2 en `EdificioElite/docs`
+
+**Files (repo `EdificioElite/docs`, rama desde `main`):**
+- Create: `docs/sistemas/dashboard/facturacion-aerotermia.md` (secciones implementadas hasta fase 2; dejar claramente marcado lo de fase 4)
+- Modify: `docs/sistemas/dashboard/index.md`, `.nav.yml`, `roadmap.md`, `datos.md`, `esquema.md`, `api.md`, `arquitectura.md`, `observabilidad.md`, `tareas.md`, `despliegue.md`
+
+**Interfaces:** consume implementación fase 2.
+
+- [ ] **Step 1: Escribir página y actualizaciones**
+
+Documentar flujo, cálculo exacto, configuración, tablas, endpoints, tarea, PDF/Excel/Drive, convivencia n8n y `FACTURACION_FUENTE_RECIBOS`; corregir en `roadmap.md` que R-08 mantiene la regla de no escribir en `facturas`.
+
+- [ ] **Step 2: Verificar build de docs**
+
+Run: `.venv/bin/zensical build --clean --strict` (o el comando del repo docs)
+Expected: sin errores.
+
+- [ ] **Step 3: Commit y PR en docs**
+
+Commit en rama de docs y abrir PR correspondiente.
+
+## Fase 3 · Corte y rollback (PR 3)
+
+### Task 19: Runbook de corte y rollback
 
 **Files:**
-- Create (repo docs): `docs/sistemas/dashboard/facturacion-aerotermia.md`
-- Modify (repo docs): `docs/sistemas/dashboard/index.md`, `.nav.yml`, `roadmap.md`, `datos.md`, `esquema.md`, `api.md`, `arquitectura.md`, `observabilidad.md`, `tareas.md`, `despliegue.md`
-- Modify (dashboard): `README.md`, `AGENTS.md` si cambian convenciones/variables; actualizar `docs/specs` con enlaces si aplica.
+- Create: `docs/runbooks/facturacion-aerotermia-corte.md`
+- Modify (repo docs): `docs/sistemas/dashboard/facturacion-aerotermia.md` (enlazar runbook y completar corte/rollback)
+
+**Interfaces:** consume scripts de Task 3/11, variables Task 11, SQL de `facturaelectrica`/`facturacion_periodos`.
+
+- [ ] **Step 1: Escribir runbook operativo**
+
+Incluir comandos exactos:
+- validación en producción (solo lectura): `docker exec dashboard-api node dist/scripts/facturacionValidar.js ...` (valores por flags, sin secretos);
+- generación histórica con correos desactivados: `node dist/scripts/facturacionGenerar.js` (toma el lock de la tarea; si está ocupado, esperar);
+- orden de corte: pausar workflow `Facturacion Aerotermia` y su monitor de Uptime Kuma, ejecutar última pasada, cambiar `FACTURACION_FUENTE_RECIBOS=nueva` y redesplegar/reiniciar API;
+- comprobaciones: `GET /api/facturas` de un piso, descarga de PDF, Home Assistant;
+- verificación manual antes del corte: generar un PDF de un periodo histórico real en local (sin commitearlo) y compararlo visualmente con el PDF actual de Drive;
+- rollback: volver a `legacy`, reactivar n8n, **antes** marcar `facturaelectrica.facturada = true` para las facturas emitidas por el dashboard con `SELECT` previo por `numero_factura_electrica`/`emitido_en` y `UPDATE` documentado, o reactivar con envío a vecinos desactivado; excepción manual documentada;
+- si hay incidencias persistentes, recordar que la tarea termina en error a propósito y que la alerta de incidencias/`dashboard_facturacion_incidencias_total` las separa de fallos técnicos.
+
+- [ ] **Step 2: Validar enlaces/ortografía y commit**
+
+Run: `git diff --check`
+Expected: sin errores. Commit:
+
+```bash
+git add docs/runbooks/facturacion-aerotermia-corte.md
+git commit -m "docs: añade runbook de corte y rollback de facturación"
+```
+
+  Abrir PR en `EdificioElite/docs` con la actualización correspondiente.
+
+## Fase 4 · Correos, reintentos, reemisión y activación (PR 4)
+
+### Task 20: Correos con adjuntos y plantillas
+
+**Files:**
+- Modify: `api/src/lib/email.ts`
+- Create: `api/src/lib/facturacion/correos.ts`
+- Test: `api/src/__tests__/facturacionCorreos.test.ts`
 
 **Interfaces:**
-- Consumes: todo lo anterior.
-- Produces: página equivalente a `sistemas/n8n/facturacion-aerotermia.md` en la sección dashboard, con flujo, cálculo exacto, configuración, tablas, endpoints, tarea, PDF/Excel/Drive, correos (interruptor), convivencia con n8n, corte, rollback y reemisión; documentación de variables nuevas `FACTURACION_FUENTE_RECIBOS`, `FACTURACION_ADMIN_EMAIL`, `FACTURACION_ADMIN_CC` (sin valores secretos); corregir en `roadmap.md` que R-08 mantiene la regla de no escribir en `facturas`.
+- Consumes: `config.smtpUser`/`smtpPass`/`adminEmail`/`mockEmail`; `nodemailer`.
+- Produces:
+  - `enviarCorreoConAdjuntos(mensaje:{to:string; subject:string; text:string; html:string; attachments:{filename:string; content:Buffer; contentType:string}[]; cc?:string; replyTo?:string}): Promise<void>` en `email.ts` (con `mockEmail=true` registra en `sentEmails` sin llamar a SMTP; extender `SentEmail` opcionalmente sin romper tests).
+  - En `correos.ts`: `enviarReciboVecino(recibo:ReciboCalculado, pdf:Buffer, periodo:PeriodoCalculado): Promise<void>` y `enviarResumenAdmin(periodo:PeriodoCalculado, excel:Buffer): Promise<void>`; asuntos/cuerpos equivalentes al export de n8n; `cc`/replyTo desde `config.facturacionAdminCc`/`facturacionAdminEmail` con fallback documentado; sin direcciones hardcodeadas.
 
-- [ ] **Step 1: Crear/actualizar páginas en `EdificioElite/docs`**
+- [ ] **Step 1: Escribir tests**
 
-En una rama nueva desde `main` del repo docs (siguiendo flujo de PRs), escribir la página y actualizar índice/nav/roadmap/datos/esquema/API/observabilidad/tareas/despliegue y enlaces en páginas n8n afectadas.
+Verificar `mockEmail` no llama a `sendMail`, adjuntos correctos, subjects `Recibo Aerotermia <id> del piso <piso>` y `Recibos Aerotermia - <id>`, `cc`/replyTo desde config, no envío si no hay email o `enviar_email=false`.
 
-- [ ] **Step 2: Verificar documentación**
+- [ ] **Step 2: Ejecutar y ver que falla**
 
-En `EdificioElite/docs` ejecutar el build de Zensical indicado en su repositorio (`zensical build --clean --strict` con el entorno virtual disponible) y corregir errores.
+Run: `cd api && npm test -- src/__tests__/facturacionCorreos.test.ts`
+Expected: FAIL.
 
-- [ ] **Step 3: Verificación final del dashboard**
+- [ ] **Step 3: Implementar `email.ts` y `correos.ts`**
 
-Run:
-`cd api && npm test && npx tsc --noEmit`
-`cd .. && npm test && npm run build`
-Expected: todos PASS; si E2E no se pudo ejecutar por entorno, dejarlo indicado en la PR.
+Sin tocar `sendInviteEmail`/`sendResetEmail`; sin datos personales reales en plantillas.
 
-- [ ] **Step 4: Abrir PRs**
+- [ ] **Step 4: Ejecutar tests y tipos**
 
-PR en `EdificioElite/elite-dashboard` (rama `feat/r-08-facturacion-aerotermia` → `main`) con enlace a la PR de `EdificioElite/docs`; revisar CI y comentarios de Copilot y resolverlos antes de pedir review humana (según `AGENTS.md`).
+Run: `cd api && npm test -- src/__tests__/facturacionCorreos.test.ts && npx tsc --noEmit`
+Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
+git add api/src/lib/email.ts api/src/lib/facturacion/correos.ts api/src/__tests__/facturacionCorreos.test.ts
+git commit -m "feat(api): añade correos de facturación con adjuntos"
+```
+
+### Task 21: Repositorio de correos y reemisión (actualización en sitio)
+
+**Files:**
+- Create: `api/src/lib/facturacion/repositorio/correos.ts`
+- Create: `api/src/lib/facturacion/repositorio/reemision.ts`
+- Modify: `api/src/lib/facturacion/repositorio/index.ts`
+- Test: `api/src/__tests__/facturacionCorreosReemisionRepositorio.test.ts`
+
+**Interfaces:**
+- Consumes: Task 6 tipos/tablas.
+- Produces:
+  - En `correos.ts`: `actualizarEmailRecibo(reciboId, estado, intentos, error:null|string): Promise<void>`, `actualizarEmailAdminPeriodo(periodoId, estado, intentos, error:null|string): Promise<void>`, `listarPeriodosConCorreosPendientes(maxIntentos:number): Promise<PeriodoGuardado[]>`, `reintentarEnviosPeriodo(periodoId): Promise<'ok'|'no_encontrado'|'sin_correos'>`.
+  - En `reemision.ts`: `solicitarReemisionPeriodo(periodoId, motivo, reenviarEmail): Promise<'ok'|'no_encontrado'|'estado_invalido'|'pendiente'>`, `listarPeriodosReemisionPendiente(): Promise<PeriodoGuardado[]>`, `marcarReemisionError(periodoId, error): Promise<void>`, `guardarReemisionPeriodo(periodoId, periodo:PeriodoCalculado, recibos:ReciboReemitido[]): Promise<void>`.
+
+- [ ] **Step 1: Escribir tests**
+
+Cubrir: estados de correo transicionan y persisten intentos/errores; `listarPeriodosConCorreosPendientes` solo devuelve `pendiente`/`error` por debajo de `maxIntentos` y deja fuera `omitido`/`no_aplica`/`enviado`; `reintentarEnviosPeriodo` solo reencola `pendiente`/`error` y reinicia intentos, nunca `omitido`/`enviado`; `solicitarReemisionPeriodo` solo permite `emitido`/`error`, rechaza pendientes; `guardarReemisionPeriodo` **actualiza en sitio** los recibos existentes por `(periodo_id, piso)` y conserva `email_estado`/`email_enviado_at`/`email_intentos`/error cuando `reenviar_email=false`, inserta pisos nuevos y borra los que desaparecen; cuando `reenviar_email=true`, deja `pendiente` los elegibles y conserva los no elegibles; si falla la transacción hace rollback.
+
+- [ ] **Step 2: Ejecutar y ver que falla**
+
+Run: `cd api && npm test -- src/__tests__/facturacionCorreosReemisionRepositorio.test.ts`
+Expected: FAIL.
+
+- [ ] **Step 3: Implementar repositorios separados**
+
+No mezclar con `periodos.ts`; usar transacciones y SQL explícito.
+
+- [ ] **Step 4: Ejecutar tests y tipos**
+
+Run: `cd api && npm test -- src/__tests__/facturacionCorreosReemisionRepositorio.test.ts && npx tsc --noEmit`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add api/src/lib/facturacion/repositorio/correos.ts api/src/lib/facturacion/repositorio/reemision.ts api/src/lib/facturacion/repositorio/index.ts api/src/__tests__/facturacionCorreosReemisionRepositorio.test.ts
+git commit -m "feat(api): añade persistencia de correos y reemisión"
+```
+
+### Task 22: Emisión con correos, reintentos y prueba de activación histórica
+
+**Files:**
+- Modify: `api/src/lib/facturacion/emision.ts`
+- Modify: `api/src/lib/facturacion/servicio.ts` (procesar correos pendientes de periodos ya emitidos)
+- Test: `api/src/__tests__/facturacionEmision.test.ts`, `api/src/__tests__/facturacionServicio.test.ts`
+
+**Interfaces:**
+- Consumes: Task 20/21.
+- Produces: `emitirPeriodo` envía correos si `envioEmailActivo=true` respetando `enviar_email`, `maxIntentosEmail`, `email_estado` y `admin_email_estado`; reintenta `pendiente`/`error` (también de periodos `emitido`); nunca reenvía `enviado`/`omitido`/`no_aplica`; `procesarFacturacionAerotermia` procesa esos reintentos.
+
+- [ ] **Step 1: Escribir tests (incluye P5)**
+
+- Con `envioEmailActivo=true`: envía a elegibles y resumen admin, actualiza `enviado`/`error` e intentos; un fallo no revierte PDFs; reintento de `error` hasta `maxIntentosEmail`; `omitido`/`enviado` no se reenvían.
+- **Test de extremo a extremo del orquestador (P5):** simular un histórico generado con `envioEmailActivo=false` (recibos y resumen admin en `omitido`), cambiar la configuración a `true`, ejecutar `procesarFacturacionAerotermia` y comprobar que `correos`/SMTP recibe **0 llamadas** para esos periodos. Después crear un periodo nuevo con `true` y comprobar que sí se envía.
+- `reenviar_email=false` en reemisión no reenvía; probar en Task 23.
+
+- [ ] **Step 2: Ejecutar y ver que falla**
+
+Run: `cd api && npm test -- src/__tests__/facturacionEmision.test.ts src/__tests__/facturacionServicio.test.ts`
+Expected: FAIL.
+
+- [ ] **Step 3: Implementar envío/reintentos**
+
+Inyectar `correos` en `DepsEmision`/`DepsServicio`; nunca importar SMTP en tests; estados `error` agotados quedan visibles; logs sin adjuntos.
+
+- [ ] **Step 4: Ejecutar tests y tipos**
+
+Run: `cd api && npm test -- src/__tests__/facturacionEmision.test.ts src/__tests__/facturacionServicio.test.ts && npx tsc --noEmit`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add api/src/lib/facturacion/emision.ts api/src/lib/facturacion/servicio.ts api/src/__tests__/facturacionEmision.test.ts api/src/__tests__/facturacionServicio.test.ts
+git commit -m "feat(api): envía y reintenta correos de facturación"
+```
+
+### Task 23: Servicio de reemisión manual
+
+**Files:**
+- Create: `api/src/lib/facturacion/reemision.ts`
+- Modify: `api/src/lib/facturacion/servicio.ts` (procesar reemisiones pendientes)
+- Test: `api/src/__tests__/facturacionReemision.test.ts`
+
+**Interfaces:**
+- Consumes: Task 1/2/5/6/7/8/9/20/21/22.
+- Produces: `procesarPeriodoReemision(periodo:PeriodoGuardado, deps?:DepsReemision): Promise<{ok:boolean; error?:string}>`; el orquestador llama a `listarPeriodosReemisionPendiente` y procesa cada uno.
+
+- [ ] **Step 1: Escribir tests (incluye P11)**
+
+- Recalcula con config, `vecinos`, `contadores` y factura de suministro vigentes; actualiza snapshot/recibos en sitio; usa versión determinista `_v<reemisiones+1>`; si existe archivo de versión de un intento fallido, lo reutiliza/actualiza; después de transacción borra antiguos best-effort.
+- Fallo de validación o Drive deja intactos periodo, recibos y archivos anteriores, guarda `reemision_error` y `reemision_pendiente=false`.
+- Con `reenviar_email=false` un recibo `enviado` sigue `enviado`; con `true` y envío activo reencola elegibles y resumen; con envío inactivo no llama a SMTP.
+- Métrica `facturacionReemisionesTotal{outcome}` ok/error.
+
+- [ ] **Step 2: Ejecutar y ver que falla**
+
+Run: `cd api && npm test -- src/__tests__/facturacionReemision.test.ts`
+Expected: FAIL.
+
+- [ ] **Step 3: Implementar servicio de reemisión**
+
+Reutilizar cálculo puro y helpers; cualquier error previo a la transacción limpia archivos nuevos y conserva los anteriores. No tocar `facturacion_periodos.estado` anterior hasta completar.
+
+- [ ] **Step 4: Ejecutar tests y tipos**
+
+Run: `cd api && npm test -- src/__tests__/facturacionReemision.test.ts && npx tsc --noEmit`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add api/src/lib/facturacion/reemision.ts api/src/lib/facturacion/servicio.ts api/src/__tests__/facturacionReemision.test.ts
+git commit -m "feat(api): implementa reemisión manual de facturación"
+```
+
+### Task 24: API y UI de reintentos, reemisión y activación de correos
+
+**Files:**
+- Modify: `api/src/routes/adminFacturacion.ts`
+- Modify: `src/pages/AdminFacturacionPage.tsx`
+- Modify: `src/pages/AdminFacturacionPage.test.tsx`
+- Modify: `api/src/__tests__/adminFacturacion.test.ts`
+- Modify: `api/src/config.ts`/tests si añade helpers de encolado
+
+**Interfaces:**
+- Consumes: Task 12/20–23.
+- Produces:
+  - `PUT /api/admin/facturacion/config` permite ya `envioEmailActivo` (validado, auditado).
+  - `POST /api/admin/facturacion/periodos/:id/reintentar-envios` (admin; exige envío activo; audita y encola tarea).
+  - `POST /api/admin/facturacion/periodos/:id/reemitir` (admin; `{motivo?, reenviar_email?}`; audita `facturacion.reemitir`; marca pendiente y encola tarea; 409 si estado inválido o ya pendiente; si lock ocupado la respuesta/UI indica que se procesará en la próxima ejecución).
+  - UI admin: interruptor de correo editable con aviso visible; botones **Reemitir** (modal motivo + checkbox reenvío desactivado) y **Reintentar envíos fallidos**; muestra reemisión pendiente/error.
+
+- [ ] **Step 1: Actualizar tests de API y UI**
+
+API: permitir `envioEmailActivo` true/false y auditar; retry 409 si envío desactivado, audita/encola; reemitir valida body, estados/pendiente, audita/encola, mensaje lock ocupado; permisos. UI: directiva no ve acciones de escritura; admin guarda toggle; modal reemitir llama endpoint con payload y checkbox; reintentar envíos; estados de reemisión pendiente/error visibles.
+
+- [ ] **Step 2: Ejecutar y ver que falla**
+
+Run: `cd api && npm test -- src/__tests__/adminFacturacion.test.ts && cd .. && npm test -- src/pages/AdminFacturacionPage.test.tsx`
+Expected: FAIL.
+
+- [ ] **Step 3: Implementar API y UI**
+
+Encolar tarea con helper seguro que busca `facturacion-aerotermia` en `planificador.tareas()` y llama `planificador.ejecutar`; si no está registrada (scheduler disabled) responder `202` indicando pendiente para ejecución manual. UI con confirmación/modal accesible.
+
+- [ ] **Step 4: Ejecutar tests y build**
+
+Run: `cd api && npm test -- src/__tests__/adminFacturacion.test.ts && npx tsc --noEmit && cd .. && npm test -- src/pages/AdminFacturacionPage.test.tsx && npm run build`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add api/src/routes/adminFacturacion.ts src/pages/AdminFacturacionPage.tsx src/pages/AdminFacturacionPage.test.tsx api/src/__tests__/adminFacturacion.test.ts api/src/config.ts
+git commit -m "feat: añade reemisión, reintentos y activación de correos"
+```
+
+### Task 25: Documentación final, alertas y verificación completa
+
+**Files:**
+- Modify (repo docs): `docs/sistemas/dashboard/facturacion-aerotermia.md`, `docs/sistemas/dashboard/observabilidad.md`, `docs/sistemas/dashboard/tareas.md`, `docs/sistemas/dashboard/despliegue.md`, `docs/sistemas/dashboard/roadmap.md`, `.nav.yml`, páginas de n8n afectadas
+- Modify: `README.md`, `AGENTS.md` si aplica
+- Seguimiento/PR en `EdificioElite/portainer-compose` para alertas (`monitoring/provisioning/alerting`), o nota explícita en la PR si el repo no está accesible
+
+**Interfaces:** consume todo lo anterior.
+
+- [ ] **Step 1: Completar página de dashboard y variables**
+
+Añadir a `facturacion-aerotermia.md` correos (interruptor y estados), reintentos, reemisión manual, activación, alertas (tarea con error/parada, incidencias persistentes separadas de fallos técnicos, reemisión fallida), variables `FACTURACION_FUENTE_RECIBOS`, `FACTURACION_ADMIN_EMAIL`, `FACTURACION_ADMIN_CC`, y enlazar runbook de corte. Corregir roadmap: R-08 mantiene la regla de no escribir en `facturas`.
+
+- [ ] **Step 2: Verificación final**
+
+Run:
+`cd api && npm test && npx tsc --noEmit`
+`cd .. && npm test && npm run build`
+`npm run e2e:up` / `npm run e2e:test` / `npm run e2e:down` (si Docker disponible)
+Expected: todo PASS.
+
+- [ ] **Step 3: PRs**
+
+Abrir PR de dashboard con enlace a PR de docs y seguimiento de alertas; revisar CI, comentarios de Copilot y resolverlos antes de pedir review humana.
+
+- [ ] **Step 4: Commit**
+
+```bash
 git add README.md AGENTS.md
-git commit -m "docs: documenta facturación de aerotermia en el dashboard"
+git commit -m "docs: completa la documentación de facturación de aerotermia"
 ```
