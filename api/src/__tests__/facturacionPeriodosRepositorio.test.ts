@@ -411,6 +411,52 @@ describe('facturación: guardar periodo calculado', () => {
     expect(sqls).toContain('ROLLBACK');
     expect(sqls).not.toContain('COMMIT');
     expect(cliente.release).toHaveBeenCalledTimes(1);
+    expect(cliente.release).toHaveBeenCalledWith();
+  });
+
+  it('libera la conexión con el error de rollback si el ROLLBACK falla', async () => {
+    const cliente = crearCliente();
+    const errorRollback = new Error('rollback roto');
+    mockConnect.mockResolvedValueOnce(cliente);
+    cliente.query.mockImplementation(async (sql: string) => {
+      if (sql === 'BEGIN') return { rows: [] };
+      if (sql === 'ROLLBACK') throw errorRollback;
+      return { rows: [] };
+    });
+
+    await expect(guardarPeriodoCalculado(PERIODO)).rejects.toThrow(/factura/i);
+
+    expect(cliente.release).toHaveBeenCalledTimes(1);
+    expect(cliente.release).toHaveBeenCalledWith(errorRollback);
+  });
+
+  it('acota la búsqueda de factura por la línea configurada y el importe', async () => {
+    const cliente = crearCliente();
+    mockConnect.mockResolvedValueOnce(cliente);
+    cliente.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM facturacion_config') && sql.includes('SELECT linea_suministro_id')) {
+        return { rows: [FILA_CONFIG] };
+      }
+      return { rows: [] };
+    });
+
+    await expect(guardarPeriodoCalculado(PERIODO)).rejects.toThrow(/factura/i);
+
+    const llamadaFactura = cliente.query.mock.calls.find(([sql]) =>
+      String(sql).includes('FROM facturas_suministro fs'),
+    );
+    expect(llamadaFactura).toBeDefined();
+    const [sqlFactura, paramsFactura] = llamadaFactura!;
+    expect(sqlFactura).toContain('JOIN facturacion_config c');
+    expect(sqlFactura).toContain('fs.linea_id = c.linea_suministro_id');
+    expect(sqlFactura).toContain('c.id = 1');
+    expect(sqlFactura).toContain('fs.importe = $4');
+    expect(paramsFactura).toEqual([
+      'F-2026-001',
+      '2026-10-31',
+      '2026-11-30',
+      123.45,
+    ]);
   });
 });
 

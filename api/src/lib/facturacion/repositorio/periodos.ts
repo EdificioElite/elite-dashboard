@@ -590,6 +590,7 @@ export async function guardarPeriodoCalculado(
   opciones?: OpcionesGuardarPeriodo,
 ): Promise<string> {
   const cliente = await db.pool.connect();
+  let errorRollback: Error | undefined;
 
   try {
     await cliente.query('BEGIN');
@@ -597,17 +598,25 @@ export async function guardarPeriodoCalculado(
     let facturaSuministroId = opciones?.facturaSuministroId;
     if (!facturaSuministroId) {
       const { rows } = await cliente.query(
-        `SELECT id
-           FROM facturas_suministro
-          WHERE numero_factura = $1
-            AND tipo = 'electricidad'
-            AND clase_factura = 'consumo'
-            AND estado = 'procesada'
-            AND periodo_inicio = $2::date
-            AND periodo_fin = $3::date
-          ORDER BY id
+        `SELECT fs.id
+           FROM facturas_suministro fs
+           JOIN facturacion_config c
+             ON c.id = 1 AND fs.linea_id = c.linea_suministro_id
+          WHERE fs.numero_factura = $1
+            AND fs.tipo = 'electricidad'
+            AND fs.clase_factura = 'consumo'
+            AND fs.estado = 'procesada'
+            AND fs.periodo_inicio = $2::date
+            AND fs.periodo_fin = $3::date
+            AND fs.importe = $4
+          ORDER BY fs.id
           LIMIT 1`,
-        [periodo.numeroFactura, periodo.periodoInicio, periodo.periodoFin],
+        [
+          periodo.numeroFactura,
+          periodo.periodoInicio,
+          periodo.periodoFin,
+          periodo.importeFacturaElectrica,
+        ],
       );
       facturaSuministroId = rows[0]?.id as string | undefined;
       if (!facturaSuministroId) {
@@ -739,12 +748,21 @@ export async function guardarPeriodoCalculado(
   } catch (err) {
     try {
       await cliente.query('ROLLBACK');
-    } catch {
-      // El error original se propaga; un fallo de rollback no lo enmascara.
+    } catch (errorRollbackSecundario) {
+      errorRollback =
+        errorRollbackSecundario instanceof Error
+          ? errorRollbackSecundario
+          : new Error(String(errorRollbackSecundario));
     }
     throw err;
   } finally {
-    cliente.release();
+    if (errorRollback) {
+      // Destruir la conexión si el rollback falló: podría seguir en una
+      // transacción abortada o muerta y contaminar el pool.
+      cliente.release(errorRollback);
+    } else {
+      cliente.release();
+    }
   }
 }
 
