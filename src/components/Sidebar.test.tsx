@@ -40,6 +40,21 @@ describe('Sidebar', () => {
     );
   });
 
+  it('offers billing to directiva and admin', () => {
+    const { unmount } = renderSidebar('directiva');
+    expect(screen.getByRole('button', { name: 'Facturación' })).toBeInTheDocument();
+    unmount();
+    renderSidebar('admin');
+    expect(screen.getByRole('button', { name: 'Facturación' })).toBeInTheDocument();
+  });
+
+  it('does not offer billing to vecinos', () => {
+    renderSidebar('usuario');
+    expect(
+      screen.queryByRole('button', { name: 'Facturación' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('does not offer the documentation to vecinos', () => {
     renderSidebar('usuario');
     expect(
