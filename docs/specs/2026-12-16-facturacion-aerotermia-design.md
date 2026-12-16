@@ -149,21 +149,29 @@ Flujo de una pasada:
 2. Buscar facturas de `facturas_suministro` que cumplan:
    `tipo = 'electricidad'`, `linea_id = config.linea_suministro_id`,
    `clase_factura = 'consumo'`, `estado = 'procesada'`, con `importe`,
-   `periodo_inicio`, `periodo_fin` y `numero_factura` no nulos, que aún no
-   tengan un periodo `emitido` en `facturacion_periodos`.
-3. Para cada factura pendiente:
-   - calcular el periodo y los recibos por piso;
-   - persistir periodo y recibos en una transacción (idempotente por
-     `factura_suministro_id`);
-   - generar/recuperar PDFs y Excel en Drive;
-   - marcar `emitido`, o `error` con el último error si falla;
-   - si la configuración tiene el envío activo, enviar correos y registrar su
-     resultado por recibo.
-4. Registrar logs y métricas de la pasada.
+   `periodo_inicio`, `periodo_fin` y `numero_factura` no nulos.
+3. Para cada factura sin periodo:
+   - calcular el periodo y los recibos por piso con la configuración vigente;
+   - si falla una comprobación (lecturas incompletas/desfasadas, contador sin
+     vecino), escribir/actualizar `facturacion_incidencias` y no crear nada en
+     `facturacion_periodos`;
+   - si es válida, persistir periodo y recibos en una transacción (idempotente
+     por `factura_suministro_id`) con `parametros` congelados y estado
+     `calculado`; borrar la incidencia si existía.
+4. Para cada periodo en `calculado` o `error` (fallo de emisión):
+   - generar/recuperar PDFs y Excel en Drive usando el snapshot y los recibos
+     ya guardados (nunca recalcular importes);
+   - marcar `emitido`, o `error` con el último error si falla.
+5. Si `envio_email_activo = true`, enviar/retomar correos de recibos y resumen
+   administrador en `pendiente`/`error` (hasta `max_intentos_email`),
+   incluidos los de periodos ya `emitido`.
+6. Registrar logs, incidencias y métricas de la pasada. Si queda alguna
+   incidencia o error de emisión, la tarea termina en `error` para que se vea
+   en `/admin/estado` y en Grafana.
 
 La tarea es idempotente y reanudable: un recibo con PDF ya subido no se vuelve
-a subir; un periodo `calculado` o `error` reutiliza lo existente y continúa.
-Nunca se recalcula un periodo en estado `emitido`.
+a subir; un periodo `calculado`/`error` reutiliza lo existente y continúa;
+nunca se recalculan importes de un periodo existente.
 
 ## 8. Modelo de datos
 
@@ -186,18 +194,22 @@ hardcodeado en el motor: se leen de aquí en cada cálculo.
 | `kwh_m3_acs` | `numeric(10,3)` NOT NULL | kWh por m³ de ACS; p. ej. 46.500 |
 | `importe_m3_acs` | `numeric(10,2)` NOT NULL | € por m³ de ACS; p. ej. 2.00 |
 | `desplazamiento_dias_periodo` | `smallint` NOT NULL | Días sumados a las fechas impresas para obtener el periodo de consumo; p. ej. 1 |
+| `max_desfase_lectura_minutos` | `smallint` NOT NULL | Margen máximo entre las marcas de lectura y los extremos de la ventana; p. ej. 720 (12 h) |
+| `max_intentos_email` | `smallint` NOT NULL | Intentos máximos por correo antes de dejarlo en `error`; p. ej. 3 |
 | `envio_email_activo` | `boolean` NOT NULL DEFAULT `false` | Interruptor de envío de correos |
 | `updated_at` | `timestamptz` NOT NULL DEFAULT NOW() | Última edición |
 | `updated_by` | `integer` FK `usuarios(id)` ON DELETE SET NULL | Autor de la última edición |
 
 Validaciones de base y de API: porcentajes entre 0 y 1 y suma 1 (tolerancia
 decimal), `kwh_m3_acs > 0`, `importe_m3_acs >= 0`,
-`desplazamiento_dias_periodo` entero entre 0 y 31, línea existente y de tipo
-`electricidad`.
+`desplazamiento_dias_periodo` entero entre 0 y 31,
+`max_desfase_lectura_minutos` entero entre 1 y 10080, `max_intentos_email`
+entero entre 1 y 10, línea existente y de tipo `electricidad`.
 
 Semilla de la migración `021`: inserta la única fila con los valores vigentes
 en el workflow de n8n (`0.3000`, `0.7000`, `46.500`, `2.00`, desplazamiento
-`1`, envío `false`) y enlaza la línea localizada en `lineas_suministro` por
+`1`, desfase `720`, intentos `3`, envío `false`) y enlaza la línea localizada en
+`lineas_suministro` por
 `tipo = 'electricidad' AND referencia = '898418392'` (fila que ya crea la
 semilla de la migración `015`). Son datos de semilla, no constantes de código;
 si la migración no encuentra exactamente una línea, falla y no deja la
@@ -222,9 +234,10 @@ del periodo.
 | `m3_total_acs` | `numeric(14,3)` NOT NULL | |
 | `importe_kwh` | `numeric(12,6)` NOT NULL | Precio del kWh del periodo |
 | `parametros` | `jsonb` NOT NULL | Snapshot de `facturacion_config` usado en el cálculo |
-| `estado` | `varchar(12)` NOT NULL | `calculado`, `emitido`, `error` |
+| `estado` | `varchar(12)` NOT NULL | `calculado` (cálculo persistido), `emitido` (PDFs/Excel completos), `error` (fallo de emisión; reintentable sin recalcular) |
 | `error_ultimo` | `text` | Último error de emisión, si lo hay |
 | `admin_email_estado` | `varchar(16)` NOT NULL DEFAULT `'no_aplica'` | `no_aplica`, `omitido`, `pendiente`, `enviado`, `error` |
+| `admin_email_intentos` | `smallint` NOT NULL DEFAULT `0` | Intentos de envío del resumen |
 | `admin_email_enviado_at` | `timestamptz` | |
 | `admin_email_error` | `text` | |
 | `drive_folder_id` | `varchar(120)` | Carpeta del periodo en Drive |
@@ -232,8 +245,15 @@ del periodo.
 | `calculado_en`, `emitido_en`, `updated_at` | `timestamptz` | |
 | `created_at` | `timestamptz` NOT NULL DEFAULT NOW() | |
 
+Los campos totales del periodo se guardan con la misma redondez con la que
+n8n los mostraba/guardaba (`m3_total_acs` a 3 decimales, `kwh_total_acs` y
+`kwh_total_viviendas` a entero, `importe_total_fijo/variable` a 2 decimales e
+`importe_kwh` a 6); son valores de presentación/auditoría y no se usan para
+recalcular importes de los recibos (ver §9.3).
+
 Índices: `(estado)`, `(fecha_inicio DESC)`, `(factura_suministro_id)` ya
-cubierto por el UNIQUE.
+cubierto por el UNIQUE. Un periodo solo se crea cuando el cálculo completo es
+válido; los bloqueos previos viven en `facturacion_incidencias`.
 
 ### 8.3 `facturacion_recibos`
 
@@ -245,7 +265,7 @@ la API y el envío.
 | `id` | `uuid` PK DEFAULT `gen_random_uuid()` | |
 | `periodo_id` | `uuid` NOT NULL FK `facturacion_periodos(id)` ON DELETE CASCADE | |
 | `id_factura` | `varchar(120)` NOT NULL UNIQUE | `<numero_factura>-<piso>`, compatible con la API actual |
-| `piso` | `varchar(50)` NOT NULL | Snapshot de `vecinos.piso` (o vacío si contador sin vecino) |
+| `piso` | `varchar(50)` NOT NULL | Snapshot de `vecinos.piso`; un contador sin vecino bloquea el periodo antes de crear recibos |
 | `nombre` | `varchar(255)` | Snapshot |
 | `email` | `varchar(255)` | Snapshot |
 | `enviar_email` | `boolean` NOT NULL DEFAULT FALSE | Snapshot de preferencia |
@@ -264,6 +284,7 @@ la API y el envío.
 | `drive_file_id` | `varchar(120)` | PDF en Drive |
 | `nombre_archivo` | `varchar(200)` | |
 | `email_estado` | `varchar(16)` NOT NULL DEFAULT `'no_aplica'` | `no_aplica`, `omitido`, `pendiente`, `enviado`, `error` |
+| `email_intentos` | `smallint` NOT NULL DEFAULT `0` | Intentos de envío |
 | `email_enviado_at` | `timestamptz` | |
 | `email_error` | `text` | |
 | `created_at`, `updated_at` | `timestamptz` | |
@@ -291,11 +312,37 @@ de vecinos: el periodo sigue `emitido`, guarda `admin_email_estado = 'error'` y
 se reintenta en pasadas posteriores del planificador si el envío sigue activo.
 Si ya consta `enviado`, no se repite.
 
-### 8.4 Sin cambios en tablas existentes
+Reintentos: en cada pasada, si `envio_email_activo = true`, la tarea retoma los
+correos en `pendiente` (por ejemplo si se cortó la pasada) y los `error`
+mientras `email_intentos`/`admin_email_intentos` sea menor que
+`max_intentos_email`. Un recibo/resumen en `error` agotados los intentos se
+queda así y se muestra en `/admin/facturacion`. `omitido` nunca se reintenta
+automáticamente. Un admin puede reintentar los envíos fallidos de un periodo
+con la acción manual `POST /api/admin/facturacion/periodos/:id/reintentar-envios`,
+que solo reencola `pendiente`/`error` (nunca `enviado` ni `omitido`), exige el
+envío activo, reinicia sus intentos y se audita.
+
+### 8.4 `facturacion_incidencias`
+
+Una fila por factura de suministro que no ha podido calcularse todavía. Se
+borra cuando el periodo se crea con éxito.
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `factura_suministro_id` | `uuid` PK FK `facturas_suministro(id)` ON DELETE CASCADE | |
+| `codigo` | `varchar(40)` NOT NULL | `lecturas_incompletas`, `lecturas_desfasadas`, `contador_sin_vecino`, etc. |
+| `detalle` | `text` | Descripción para el administrador |
+| `created_at`, `updated_at` | `timestamptz` | |
+
+Es la visibilidad de los bloqueos de cálculo (lecturas incompletas o fuera de
+margen, contadores sin vecino). La tarea los reintenta en cada pasada.
+
+### 8.5 Sin cambios en tablas existentes
 
 No se modifica `facturas_suministro`, `facturas`, `facturaelectrica`,
 `contadores`, `vecinos` ni `lineas_suministro`. No hay migración de filas
-desde `facturas`.
+desde `facturas`. Salvo la excepción manual documentada de rollback (§10.4),
+el dashboard no escribe en `facturaelectrica`.
 
 ## 9. Cálculo
 
@@ -315,7 +362,17 @@ generación de ficheros y envío, para poder probarlo sin Drive ni SMTP.
 - La marca real usada (`lectura_inicio`, `lectura_fin`) se guarda en cada
   recibo. Si no hay muestras a las 00:00 exactas, la consulta coge la primera
   posterior y la última anterior disponibles; no se fija un corte artificial a
-  las 23:55.
+  las 23:55. Si el desfase de cualquiera de las dos marcas supera
+  `max_desfase_lectura_minutos`, el periodo no se calcula y queda registrado
+  como incidencia `lecturas_desfasadas` (§8.4) para que no se cobre de menos
+  por un hueco de ingesta.
+- Verificado en una ejecución real de n8n: `facturaelectrica.startdate` y
+  `enddate` llegan al workflow como medianoche de Madrid serializada en UTC
+  (`...T23:00:00.000Z` en invierno) y `ConsumoMensual` selecciona muestras a
+  las 00:00 de Madrid (`created_ini`/`created_fin` con offset `+01:00`). Por
+  tanto esta ventana coincide con el comportamiento de n8n y no introduce un
+  desplazamiento UTC; aun así el validador compara las marcas de lectura
+  históricas con las calculadas.
 - Las pruebas cubren meses con cambio de hora (marzo y octubre) y la
   equivalencia con las fechas guardadas por n8n.
 
@@ -326,14 +383,20 @@ generación de ficheros y envío, para poder probarlo sin Drive ni SMTP.
   `vecinos.piso = contadores.device_position`, que es la relación que usa la
   facturación de n8n. `device_identification` identifica el contador físico y
   es la clave para obtener su primera y última lectura.
+- Cada contador debe tener **lectura inicial y final** dentro de la ventana y
+  dentro del margen `max_desfase_lectura_minutos`. Si falta alguno de los dos
+  lados (contador nuevo o lectura perdida) no se trata como 0: el periodo no
+  se calcula y queda en `facturacion_incidencias` con código
+  `lecturas_incompletas` o `lecturas_desfasadas`. Esto evita que el acumulado
+  histórico de un contador entre entero en un solo mes.
 - Si un mismo `device_position`/piso tiene lecturas de más de un
   `device_identification` en el periodo (cambio de contador), se calcula el
   delta de cada contador por separado y se suman los consumos en un único
   recibo del piso; `device_identifications` guarda la lista. `lectura_inicio`
   y `lectura_fin` son la mínima y la máxima de los contadores implicados.
 - Si aparece una lectura cuyo `device_position` no corresponde a ningún
-  `vecinos.piso`, el periodo pasa a `estado = 'error'` con motivo explícito y
-  no se emite parcialmente: se incluye en el aviso y se corrige en
+  `vecinos.piso`, el periodo queda bloqueado en `facturacion_incidencias` con
+  código `contador_sin_vecino` y no se emite parcialmente: se corrige en
   `vecinos`/contadores antes de reintentar.
 - Calor/frío inicial y final: `ROUND(energía_wh / 1000.0)` a kWh enteros, como
   en n8n; ACS en m³ redondeado a 3 decimales.
@@ -342,46 +405,87 @@ generación de ficheros y envío, para poder probarlo sin Drive ni SMTP.
 
 ### 9.3 Reparto
 
-Las reglas y el orden de redondeo replican el workflow actual para que los
-importes coincidan con los recibos históricos:
+Para que los importes coincidan **al céntimo** con los recibos históricos se
+replica la aritmética de JavaScript del workflow (números de JS, `Math.ceil` y
+`toFixed`), incluidos sus efectos de coma flotante. No se usa aritmética
+decimal en el cálculo; solo al persistir en columnas `numeric`. Las funciones
+equivalentes son:
 
 ```text
-importe_total_fijo      = amount * porcentaje_fijo
-importe_total_variable  = amount * porcentaje_variable
-
-kwh_total_calor/frio/acs = sumas de todos los contadores
-kwh_total_viviendas      = calor + frio + acs
-importe_kwh              = importe_total_variable / kwh_total_viviendas
-                           (0 si kwh_total_viviendas = 0, a 6 decimales)
-
-por vivienda:
-coeficiente_vivienda    = round(coeficiente, 4)
-porcentaje_coeficiente  = round(coeficiente_vivienda * 100, 2)
-importe_fijo            = roundUp(coeficiente_vivienda * roundUp(importe_total_fijo, 2), 2)
-importe_variable_calor  = roundUp(kwh_calor * importe_kwh, 2)
-importe_variable_frio   = roundUp(kwh_frio * importe_kwh, 2)
-importe_variable_acs    = roundUp(kwh_acs * importe_kwh, 2)
-importe_acs             = roundUp(m3_acs * importe_m3_acs, 2)
-importe_total           = roundUp(fijo + variable_calor + variable_frio
-                                   + variable_acs + importe_acs, 2)
+toNum(v)      = Number(String(v).replace(',', '.')) || 0
+round(n, d)   = Number(toNum(n).toFixed(d))
+roundUp(n, d) = Number((Math.ceil(toNum(n) * 10^d) / 10^d).toFixed(d))
 ```
 
-`roundUp` es el redondeo hacia arriba con los mismos decimales que n8n; los
-valores de entrada salen de la configuración y del snapshot del periodo. Los
-valores numéricos se formatean en la API solo para presentación.
+Orden exacto de operaciones (idéntico a `CalculosGenerales` +
+`CalculosVecinos`):
+
+```text
+// Totales generales con lecturas completas; los totales usan Σfinal − Σinicial
+m3_total_acs_raw          = Σ m3_final - Σ m3_inicial          (sin redondear)
+kwh_total_calor_raw       = Σ kwh_calor_final - Σ kwh_calor_inicial
+kwh_total_frio_raw        = Σ kwh_frio_final - Σ kwh_frio_inicial
+kwh_total_acs_raw         = m3_total_acs_raw * kwh_m3_acs       (sin redondear)
+kwh_total_viviendas_raw   = kwh_total_calor_raw + kwh_total_frio_raw + kwh_total_acs_raw
+importe_total_fijo_raw    = importe_factura * porcentaje_fijo
+importe_total_variable_raw = importe_factura * porcentaje_variable
+importe_kwh_raw           = kwh_total_viviendas_raw > 0
+                            ? importe_total_variable_raw / kwh_total_viviendas_raw
+                            : 0
+
+// Valores que usa el reparto y que se guardan en el periodo:
+importe_total_fijo        = roundUp(importe_total_fijo_raw, 2)
+importe_total_variable    = roundUp(importe_total_variable_raw, 2)
+importe_kwh               = roundUp(Number(importe_kwh_raw.toFixed(6)), 6)
+m3_total_acs              = Number(m3_total_acs_raw.toFixed(3))
+kwh_total_acs             = Number(kwh_total_acs_raw.toFixed(0))
+kwh_total_viviendas       = Number(kwh_total_viviendas_raw.toFixed(0))
+kwh_total_calor           = kwh_total_calor_raw
+kwh_total_frio            = kwh_total_frio_raw
+
+// Por vivienda
+coeficiente_vivienda      = round(coeficiente, 4)
+porcentaje_coeficiente    = round(coeficiente_vivienda * 100, 2)
+m3_acs_inicial            = round(m3_raw_inicial, 3)
+m3_acs_final              = round(m3_raw_final, 3)
+m3_acs                    = round(m3_acs_final - m3_acs_inicial, 3)
+kwh_calor                 = toNum(kwh_calor_final_int - kwh_calor_inicial_int)
+kwh_frio                  = toNum(kwh_frio_final_int - kwh_frio_inicial_int)
+kwh_acs                   = round(m3_acs * kwh_m3_acs, 0)
+
+importe_fijo              = round(coeficiente_vivienda * importe_total_fijo, 2) // redondeo normal, NO roundUp
+variable_calor            = roundUp(kwh_calor * importe_kwh, 2)
+variable_frio             = roundUp(kwh_frio * importe_kwh, 2)
+variable_acs              = roundUp(kwh_acs * importe_kwh, 2)
+variable_total            = roundUp(variable_calor + variable_frio + variable_acs, 2)
+importe_acs               = roundUp(m3_acs * importe_m3_acs, 2)
+importe_total             = roundUp(importe_fijo + variable_total + importe_acs, 2)
+```
+
+Los totales guardados en `facturacion_periodos` son los de presentación
+(`toFixed`), no se usan para volver a calcular el precio; el cálculo usa los
+valores internos indicados. `importe_kwh` se usa ya redondeado con
+`roundUp` tras el `toFixed(6)` de `CalculosGenerales`, igual que n8n. Los tests
+fijan casos de coma flotante conocidos (por ejemplo sumas que dan
+`10.000000001`, `Math.ceil` sobre restos y `round` de `importe_fijo`) para
+detectar cualquier cambio de aritmética.
 
 ### 9.4 Configuración y snapshots
 
-- El cálculo lee `facturacion_config` **solo al crear un periodo**. Una vez
-  existe la fila en `facturacion_periodos`, los parámetros y resultados quedan
-  congelados en `parametros` y en los recibos.
-- Los reintentos de un periodo `calculado` o `error` reutilizan siempre el
-  snapshot guardado, nunca la configuración vigente. Los PDFs ya subidos con
-  nombre determinista encajan así con los importes calculados; no se
-  recalcula un periodo existente por cambiar la configuración.
-- Los cambios de configuración solo afectan a los periodos que aún no tienen
-  fila. Para recalcular un periodo ya creado haría falta una acción explícita
-  de regeneración (fuera de alcance; los `emitido` son inmutables).
+- La fila de `facturacion_periodos` se crea **solo cuando el cálculo completo
+  es válido**; si falla una comprobación previa (lecturas incompletas,
+  desfasadas o contador sin vecino), no hay periodo ni PDFs y queda la fila en
+  `facturacion_incidencias`; el siguiente intento recalcula con la
+  configuración vigente.
+- Una vez creado el periodo, el cálculo lee `facturacion_config` en ese momento
+  y congela los parámetros y resultados en `parametros` y en los recibos.
+- Los reintentos de un periodo `calculado`, `error` (emisión fallida) o
+  `emitido` (solo correos pendientes) reutilizan siempre el snapshot guardado,
+  nunca la configuración vigente. No se recalculan importes ni se regeneran
+  PDFs existentes aunque cambie la configuración.
+- Los cambios de configuración solo afectan a facturas que aún no tienen
+  periodo. Para recalcular un periodo ya creado haría falta una reemisión
+  explícita (fuera de alcance inicial; ver §20).
 - La UI y la API de configuración son la única vía de edición; cada cambio se
   registra en `auditoria` con `before`/`after`.
 
@@ -396,19 +500,29 @@ valores numéricos se formatean en la API solo para presentación.
   - recalcula todos los periodos elegibles de Aerotermia con los datos actuales
     de `facturas_suministro`, `contadores`, `vecinos` y la configuración;
   - compara con `facturas` por `id_factura` (`<id_factura_electrica>-<piso>`):
-    importes, kWh, m³, coeficiente, fechas y presencia/ausencia de recibos;
+    importes, kWh, m³, coeficiente, fechas, marcas de lectura y
+    presencia/ausencia de recibos;
+  - comprueba que `facturas_suministro` cubre todas las facturas de
+    `facturaelectrica` (y los `id_factura_electrica` de `facturas`): si falta
+    alguna, lo marca como bloqueante antes de generar;
+  - compara `facturas_suministro.consumo` con `facturaelectrica.kwh_electricos`
+    para futuras COP; diferencia/ausencia se reporta;
   - imprime un resumen y las diferencias, sin escribir en la base ni en Drive;
-  - sirve para decidir si las diferencias son aceptables (por ejemplo, cambios
-    de coeficientes o correcciones de redondeo) antes de generar.
+  - sirve para decidir si las diferencias son aceptables antes de generar.
 - Correlación de facturas: la clave esperada es
   `facturas_suministro.numero_factura = facturaelectrica.id` (ambos son el
   número de factura de Iberdrola) y la del recibo
   `<numero_factura>-<piso>`, con el mismo formato que usaba n8n. El validador
-  comprueba la correspondencia uno a uno; una factura histórica sin fila de
-  suministro, números que no casen o discrepancias de importe/fechas se
-  reportan como **bloqueantes** antes del corte, sin emparejar a ciegas por
-  fechas. `facturacion_periodos.numero_factura_electrica` guarda el snapshot
-  para auditoría.
+  comprueba la correspondencia uno a uno y que el formato sea idéntico; una
+  factura histórica sin fila de suministro, números que no casen o
+  discrepancias de importe/fechas se reportan como **bloqueantes** antes del
+  corte, sin emparejar a ciegas por fechas.
+  `facturacion_periodos.numero_factura_electrica` guarda el snapshot para
+  auditoría.
+- El validador también comprueba que las fechas `fecha_inicio`/`fecha_fin`
+  calculadas (impresas + desplazamiento) coinciden con
+  `facturaelectrica.startdate`/`enddate` y con las de `facturas`; cualquier
+  desplazamiento distinto es bloqueante.
 - El script de generación histórica (`facturacion:generar`) o la ejecución
   manual de la tarea crea los periodos/recibos y sube PDFs/Excel con la
   configuración vigente. No copia `drive_file_id` de `facturas`.
@@ -445,9 +559,31 @@ valores numéricos se formatean en la API solo para presentación.
   y reactivar el workflow/monitor de n8n no pierde datos: n8n sigue teniendo
   `facturaelectrica` y `facturas` intactas. Los recibos generados en las
   tablas nuevas pueden conservarse o limpiarse manualmente.
-- Si ya se hubieran enviado correos, no se reenvía nada al volver a n8n porque
-  su estado (`facturada`) y las tablas nuevas son independientes; se revisará
-  antes de reactivar.
+- **Corrección del riesgo de reenvío:** como las tablas nuevas son
+  independientes, las facturas que el dashboard emitiera tras el corte siguen
+  con `facturaelectrica.facturada = false`; si se reactiva n8n sin más, las
+  volvería a facturar y a enviar por correo. Antes de reactivar n8n hay que
+  marcar manualmente `facturaelectrica.facturada = true` para las facturas
+  eléctricas con `facturacion_periodos.emitido_en` posterior al corte (o
+  reactivar el workflow con `GmailVecino` desactivado hasta verificarlo). Es
+  una excepción manual y documentada a la regla de no escribir en tablas de
+  n8n; la API no hace esa escritura.
+- Si ya se hubieran enviado correos desde el dashboard, se documenta el estado
+  antes de reactivar y no se reenvía a los vecinos que ya consten como
+  `enviado` en `facturacion_recibos`; si se reemite desde n8n, revisar esos
+  estados.
+
+### 10.5 Fases de entrega
+
+La spec es una sola, pero la implementación se puede PR-ear por fases:
+
+1. Cálculo puro + tests de aritmética/periodo + script `facturacion:validar`
+   (sin tablas nuevas; se ejecuta contra las tablas existentes).
+2. Migración/tablas + tarea + PDF/Excel/Drive + `/admin/facturacion` +
+   sección en `/admin/estado` + métricas, con correos apagados.
+3. Corte y rollback (`FACTURACION_FUENTE_RECIBOS` de `legacy` a `nueva` y
+   pausa de n8n).
+4. Activación del envío de correos (con la acción manual de reintento).
 
 ## 11. PDF, Excel y Drive
 
@@ -505,10 +641,12 @@ valores numéricos se formatean en la API solo para presentación.
   inicialmente `false`. Con `false` no se llama a SMTP en ningún caso; los
   recibos con destinatario quedan en `email_estado = 'omitido'`.
 - Cuando está activo, el envío es por recibo (y un resumen por periodo al
-  administrador) y registra `enviado`/`error` con fecha y error; un fallo en un
-  destinatario no revierte los PDFs ni los demás recibos. No se reenvía un
-  recibo o resumen ya `enviado`; los `error` se reintentan en la siguiente
-  pasada mientras el envío siga activo.
+  administrador) y registra `enviado`/`error` con fecha, intentos y error; un
+  fallo en un destinatario no revierte los PDFs ni los demás recibos. No se
+  reenvía un recibo o resumen ya `enviado`; los `pendiente` y `error` se
+  reintentan en pasadas posteriores mientras el envío siga activo y no se
+  agoten `max_intentos_email` intentos. El admin tiene una acción manual de
+  reintento por periodo (solo para `pendiente`/`error`, nunca `omitido`).
 - No se incluyen direcciones reales en el repositorio ni en documentación
   pública.
 
@@ -538,8 +676,13 @@ y forma de respuesta para no romper frontend ni Home Assistant:
 - `GET /api/admin/aerotermia/facturas`,
   `GET /api/admin/aerotermia/facturas/:id_factura` y `/descargar`
 - `GET /api/admin/vecinos/:piso/facturas`
-- `GET /api/admin/aerotermia/cop` (kWh térmicos / kWh eléctricos desde el
-  periodo/factura de suministro).
+- `GET /api/admin/aerotermia/cop`: en modo `nueva`, los kWh térmicos salen de
+  `facturacion_periodos`/`facturacion_recibos` (como hasta ahora con
+  `facturas.kwh_total_viviendas`) y los kWh eléctricos de
+  `facturas_suministro.consumo` (`unidad_consumo = 'kWh'`, factura de
+  Aerotermia procesada; es el dato que extrae R-14). Si `consumo` es nulo o 0,
+  el COP es `null`. El validador compara ese campo con
+  `facturaelectrica.kwh_electricos`.
 
 Durante la convivencia con `legacy` se mantienen las consultas a `facturas` y
 `facturaelectrica` como hasta ahora.
@@ -553,8 +696,9 @@ edición requiere `requireAdmin`.
 |---|---|---|
 | GET | `/api/admin/facturacion/config` | Configuración vigente y línea |
 | PUT | `/api/admin/facturacion/config` | Editar parámetros (admin), validar y auditar |
-| GET | `/api/admin/facturacion/periodos?estado=&limite=` | Visibilidad de periodos y estado de generación |
+| GET | `/api/admin/facturacion/periodos?estado=&limite=` | Visibilidad de periodos, incidencias y estado de generación |
 | GET | `/api/admin/facturacion/periodos/:id` | Detalle del periodo y recibos/errores |
+| POST | `/api/admin/facturacion/periodos/:id/reintentar-envios` | Reencola correos `pendiente`/`error` (admin); exige envío activo; audita |
 
 La ejecución manual reutiliza `POST /api/admin/tareas/facturacion-aerotermia/ejecutar`
 (ya existente en `routes/estado.ts`).
@@ -568,18 +712,20 @@ personales sensibles.
 - Nueva página `/admin/facturacion` (directiva/admin; edición solo admin) en
   `ADMIN_NAV`, con:
   - **Configuración de facturación**: formulario con línea, porcentajes,
-    `kwh_m3_acs`, `importe_m3_acs`, desplazamiento de días e interruptor de
-    envío de correos; validación en cliente y servidor; muestra el último
-    cambio.
-  - **Estado de generación**: lista de periodos de Aerotermia (factura,
-    periodo, estado `pendiente`/`calculado`/`emitido`/`error`, nº de recibos,
-    importe, error último, enlace/descarga de Excel o PDF si aplica) y acceso a
-    la ejecución manual.
+    `kwh_m3_acs`, `importe_m3_acs`, desplazamiento de días,
+    `max_desfase_lectura_minutos`, `max_intentos_email` e interruptor de envío
+    de correos; validación en cliente y servidor; muestra el último cambio.
+  - **Estado de generación**: lista de facturas de Aerotermia con su estado
+    (`pendiente`/bloqueada por incidencia, `calculado`, `emitido`, `error`),
+    nº de recibos, importe, motivo de incidencia/error último, intentos y
+    errores de correo, enlace/descarga de Excel o PDF si aplica, y acceso a la
+    ejecución manual y al **Reintentar envíos fallidos**.
 - En `/admin/estado` se añade una sección/tarjeta de **Facturación
-  aerotermia** con el resumen (última ejecución, periodos pendientes/emitidos,
-  errores recientes, indicador de envío de correos activado/desactivado y
-  enlace a `/admin/facturacion`); la tarea `facturacion-aerotermia` aparece
-  también en la lista de tareas programadas con su chip y log.
+  aerotermia** con el resumen (última ejecución, periodos pendientes/emitidos/
+  bloqueados, errores recientes, indicador de envío de correos
+  activado/desactivado y enlace a `/admin/facturacion`); la tarea
+  `facturacion-aerotermia` aparece también en la lista de tareas programadas
+  con su chip y log.
 - La página `/admin/aerotermia` y las páginas de vecino siguen mostrando los
   recibos con el mismo formato; al pasar a `nueva` leen las tablas nuevas.
 
@@ -588,6 +734,8 @@ personales sensibles.
 - Métricas nuevas en `api/src/lib/metrics.ts` y panel/alertas en
   `grafana/observabilidad.json`:
   - `dashboard_facturacion_periodos_total{outcome}` (`emitido`, `error`)
+  - `dashboard_facturacion_incidencias_total{codigo}` (`lecturas_incompletas`,
+    `lecturas_desfasadas`, `contador_sin_vecino`)
   - `dashboard_facturacion_recibos_total{outcome}` (`pdf`, `error`,
     `email_enviado`, `email_omitido`, `email_error`)
   - `dashboard_facturacion_config_total{action}` (`actualizar`)
@@ -602,17 +750,25 @@ personales sensibles.
 
 ## 17. Pruebas
 
-- **Unitarias de cálculo:** fórmulas, redondeo hacia arriba, casos sin consumo,
+- **Unitarias de cálculo:** fórmulas con el orden exacto de §9.3, redondeo
+  normal vs hacia arriba, casos de coma flotante conocidos, casos sin consumo,
   ACS, contador sin vecino, configuración cambiada y snapshot.
+- **Lecturas:** contador con solo lectura inicial o final (bloquea, no 0),
+  cambio de contador en el piso, lectura fuera de `max_desfase_lectura_minutos`
+  y periodo bloqueado por incidencia.
 - **Periodo/lecturas:** ventana `[00:00, 00:00]` en `Europe/Madrid`, cambio de
-  hora de marzo/octubre, meses de 28/30/31 días, huecos de lecturas y
+  hora de marzo/octubre, meses de 28/30/31 días, marcas de lectura y
   comparación con recibos históricos.
 - **Validación histórica:** fixture/consulta de solo lectura que reproduce los
-  recibos históricos y reporta diferencias de importes/kWh/fechas.
+  recibos históricos, comprueba cobertura de `facturas_suministro` y reporta
+  diferencias de importes/kWh/fechas/lecturas.
 - **PDF/Excel:** contenido del PDF (secciones, textos, totales con datos
   anonimizados) y orden de las dos primeras columnas del Excel.
-- **Idempotencia:** generar dos veces un periodo no duplica filas, PDFs ni
-  envíos; reanudar un periodo con error; envío desactivado no llama a SMTP.
+- **Idempotencia y reintentos:** generar dos veces un periodo no duplica
+  filas, PDFs ni envíos; reanudar un periodo con error sin recalcular; correos
+  `pendiente`/`error` reintentados hasta `max_intentos_email`, `omitido` no se
+  reenvía; envío desactivado no llama a SMTP; reintento manual solo reencola
+  fallidos.
 - **API:** permisos de lectura/edición de configuración, validaciones 400,
   auditoría, listado de periodos, contrato de `/facturas` en modo `nueva`.
 - **Web:** configuración y estado en `/admin/facturacion`, sección en
@@ -631,7 +787,8 @@ Al terminar, en `EdificioElite/docs` (rama y PR propios):
 - Actualizar `index.md`, `.nav.yml`, `roadmap.md` (R-08), `datos.md`,
   `esquema.md`, `api.md`, `arquitectura.md`, `observabilidad.md`, `tareas.md`
   y `despliegue.md` (variables nuevas) y enlazar desde las páginas de n8n
-  afectadas.
+  afectadas. En `roadmap.md`, al marcar R-08, corregir la frase de que implica
+  escribir en `facturas`: el dashboard mantiene la regla y usa tablas propias.
 - En `elite-dashboard`: actualizar `AGENTS.md`/README si cambian convenciones o
   variables, y `docs/specs`/`docs/plans` correspondientes.
 
@@ -660,7 +817,21 @@ Al terminar, en `EdificioElite/docs` (rama y PR propios):
     contador sin vecino bloquea la emisión del periodo.
 11. Un periodo congela sus parámetros al crearse; los reintentos reutilizan el
     snapshot y los PDFs existentes, y la configuración nueva solo aplica a
-    periodos nuevos.
+    periodos nuevos. Un periodo solo se crea cuando el cálculo es válido; los
+    bloqueos van a `facturacion_incidencias`.
+12. El reparto replica la aritmética JavaScript de n8n (`toFixed`, `Math.ceil`
+    y sus restos) para coincidir al céntimo; incluye el redondeo normal de
+    `importe_fijo`, el `roundUp` intermedio de la parte variable y los totales
+    sin redondear en el precio del kWh.
+13. La ventana de lecturas `[inicio 00:00, fin 00:00]` en Madrid coincide con
+    el comportamiento real de n8n (comprobado en ejecución); se exige margen
+    máximo de desfase y lecturas completas en ambos extremos.
+14. Los correos `pendiente`/`error` se reintentan hasta `max_intentos_email`;
+    el admin puede reintentar los fallidos de un periodo sin tocar `enviado` ni
+    `omitido`.
+15. El rollback incluye marcar manualmente `facturaelectrica.facturada = true`
+    para lo emitido por el dashboard antes de reactivar n8n, o reactivarlo con
+    el envío a vecinos desactivado.
 
 ## 20. Pendientes y trabajo futuro
 
