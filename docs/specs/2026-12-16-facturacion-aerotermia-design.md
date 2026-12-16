@@ -522,6 +522,13 @@ detectar cualquier cambio de aritmética.
   corte, sin emparejar a ciegas por fechas.
   `facturacion_periodos.numero_factura_electrica` guarda el snapshot para
   auditoría.
+- Datos del vecino: para el histórico se usan **siempre los `vecinos` actuales**
+  (`nombre`, `email`, `coeficiente`), igual que para los periodos nuevos. Si
+  un piso cambió de vecino o coeficiente desde que n8n emitió el recibo, el
+  recalculado puede diferir; el validador clasifica esas diferencias como
+  esperadas (comparando el coeficiente histórico de `facturas` con el actual)
+  y no bloquea por ellas. Las diferencias de importe/consumo no explicadas por
+  un cambio de datos del vecino sí siguen siendo bloqueantes.
 - El validador también comprueba que las fechas `fecha_inicio`/`fecha_fin`
   calculadas (impresas + desplazamiento) coinciden con
   `facturaelectrica.startdate`/`enddate` y con las de `facturas`; cualquier
@@ -800,7 +807,9 @@ Al terminar, en `EdificioElite/docs` (rama y PR propios):
 1. Sin migración de datos: tablas nuevas y generación histórica desde las
    fuentes existentes.
 2. Tablas nuevas propias del dashboard: configuración, periodos y recibos.
-3. Se leen `contadores` y `vecinos` existentes; no se copian.
+3. Se leen `contadores` y `vecinos` existentes; no se copian. También para el
+   histórico se usan los `vecinos` actuales; las diferencias por cambios de
+   vecino/coeficiente se reportan como esperadas.
 4. Esquema nuevo, no las 45 columnas de `facturas`.
 5. PDF con plantilla versionada en git y generación local; Excel con `exceljs`
    y `piso`/total como primeras columnas.
@@ -840,7 +849,7 @@ Al terminar, en `EdificioElite/docs` (rama y PR propios):
 
 - Revisar con datos reales las diferencias del validador histórico (coeficientes
   actuales vs históricos, redondeo y posibles contadores sin vecino) antes de
-  generar.
+  generar. Los cambios de vecino/coeficiente asumidos se documentarán.
 - Validar visualmente el PDF local contra el recibo actual y ajustar la
   plantilla si hace falta.
 - Decidir si se quiere una acción de reemisión manual de un periodo concreto
