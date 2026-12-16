@@ -469,7 +469,7 @@ describe('validarHistoricoFacturacion', () => {
     });
   });
 
-  it('reporta diferencia entre facturas_suministro.consumo y facturaelectrica.kwh_electricos', async () => {
+  it('reporta sin bloquear la diferencia entre facturas_suministro.consumo y facturaelectrica.kwh_electricos', async () => {
     const deps = depsBase({
       cargarFacturaelectricaHistorica: vi
         .fn()
@@ -480,13 +480,39 @@ describe('validarHistoricoFacturacion', () => {
 
     const informe = await validarHistoricoFacturacion(parametros, deps);
 
-    expect(informe.ok).toBe(false);
-    expect(informe.bloqueantes).toBe(1);
-    expect(informe.diferencias).toContainEqual(
+    expect(informe.ok).toBe(true);
+    expect(informe.bloqueantes).toBe(0);
+    expect(informe.diferencias).toEqual([]);
+    expect(informe.avisos).toContainEqual(
       expect.objectContaining({
-        tipo: 'bloqueante',
         campo: 'consumo_factura_suministro',
         factura: factura.numeroFactura,
+        historico: 430,
+        calculado: 450,
+      }),
+    );
+  });
+
+  it('reporta sin bloquear la ausencia de facturaelectrica.kwh_electricos', async () => {
+    const deps = depsBase({
+      cargarFacturaelectricaHistorica: vi
+        .fn()
+        .mockResolvedValue([
+          electricaBase({ suministroConsumo: 450, kwhElectricos: null }),
+        ]),
+    });
+
+    const informe = await validarHistoricoFacturacion(parametros, deps);
+
+    expect(informe.ok).toBe(true);
+    expect(informe.bloqueantes).toBe(0);
+    expect(informe.diferencias).toEqual([]);
+    expect(informe.avisos).toContainEqual(
+      expect.objectContaining({
+        campo: 'consumo_factura_suministro',
+        factura: factura.numeroFactura,
+        historico: 450,
+        calculado: null,
       }),
     );
   });

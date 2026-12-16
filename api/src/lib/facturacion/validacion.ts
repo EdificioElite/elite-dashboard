@@ -29,6 +29,16 @@ export interface DiferenciaValidacion {
   detalle: string;
 }
 
+/** Diferencia informativa que no bloquea la validación (p. ej. consumo vs kwh_electricos). */
+export interface AvisoValidacion {
+  campo: string;
+  factura: string | null;
+  piso: string | null;
+  historico: string | number | null;
+  calculado: string | number | null;
+  detalle: string;
+}
+
 export interface IncidenciaValidacion {
   factura: string;
   codigo: CodigoIncidencia;
@@ -41,6 +51,7 @@ export interface InformeValidacion {
   bloqueantes: number;
   esperadas: number;
   diferencias: DiferenciaValidacion[];
+  avisos: AvisoValidacion[];
   incidencias: IncidenciaValidacion[];
 }
 
@@ -289,6 +300,7 @@ export async function validarHistoricoFacturacion(
   ]);
 
   const diferencias: DiferenciaValidacion[] = [];
+  const avisos: AvisoValidacion[] = [];
   const incidencias: IncidenciaValidacion[] = [];
 
   const agregarDiferencia = (
@@ -313,6 +325,17 @@ export async function validarHistoricoFacturacion(
     });
   };
 
+  const agregarAviso = (
+    campo: string,
+    factura: string | null,
+    piso: string | null,
+    historico: string | number | null,
+    calculado: string | number | null,
+    detalle: string,
+  ): void => {
+    avisos.push({ campo, factura, piso, historico, calculado, detalle });
+  };
+
   const facturablesPorNumero = new Map<string, FacturaSuministroFacturable>();
   for (const factura of facturas) {
     facturablesPorNumero.set(factura.numeroFactura, factura);
@@ -331,7 +354,8 @@ export async function validarHistoricoFacturacion(
   }
 
   // Cobertura: toda facturaelectricidad debe tener su factura de suministro
-  // facturable, y el consumo de suministro se compara con kwh_electricos.
+  // facturable. El consumo de suministro vs kwh_electricos es un aviso no
+  // bloqueante (comprobación informativa para futuras COP).
   const coberturaBloqueada = new Set<string>();
   for (const [idElectrica, filas] of electricasPorId) {
     const primera = filas[0];
@@ -367,8 +391,7 @@ export async function validarHistoricoFacturacion(
         vistas.add(clave);
 
         if (fila.suministroConsumo === null || fila.kwhElectricos === null) {
-          agregarDiferencia(
-            'bloqueante',
+          agregarAviso(
             'consumo_factura_suministro',
             idElectrica,
             null,
@@ -377,8 +400,7 @@ export async function validarHistoricoFacturacion(
             `Consumo ausente en facturas_suministro/facturaelectrica para ${idElectrica}`,
           );
         } else if (!igualNumero(fila.suministroConsumo, fila.kwhElectricos, 3)) {
-          agregarDiferencia(
-            'bloqueante',
+          agregarAviso(
             'consumo_factura_suministro',
             idElectrica,
             null,
@@ -722,6 +744,7 @@ export async function validarHistoricoFacturacion(
     bloqueantes,
     esperadas,
     diferencias,
+    avisos,
     incidencias,
   };
 }

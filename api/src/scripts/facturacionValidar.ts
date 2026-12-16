@@ -139,6 +139,7 @@ export function formatearInforme(informe: InformeValidacion): string {
     `Facturas elegibles: ${informe.totalFacturas}`,
     `Bloqueantes: ${informe.bloqueantes}`,
     `Esperadas por cambio de vecino: ${informe.esperadas}`,
+    `Avisos: ${informe.avisos.length}`,
     `Incidencias: ${informe.incidencias.length}`,
     `Resultado: ${informe.ok ? 'OK' : 'REVISAR'}`,
   ];
@@ -151,6 +152,15 @@ export function formatearInforme(informe: InformeValidacion): string {
       lineas.push(
         `- [${diferencia.tipo}] ${factura}${piso} ${diferencia.campo}: ${diferencia.detalle}`,
       );
+    }
+  }
+
+  if (informe.avisos.length > 0) {
+    lineas.push('', 'Avisos:');
+    for (const aviso of informe.avisos) {
+      const factura = aviso.factura ?? '(sin factura)';
+      const piso = aviso.piso === null ? '' : ` piso=${aviso.piso}`;
+      lineas.push(`- ${factura}${piso} ${aviso.campo}: ${aviso.detalle}`);
     }
   }
 
