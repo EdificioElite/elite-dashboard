@@ -376,7 +376,9 @@ export async function procesarFacturacionAerotermia(
         continue;
       }
       try {
-        const resultado = await emitir(periodo.id, depsEmision);
+        const resultado = periodo.reemisionReenviarEmail
+          ? await emitir(periodo.id, depsEmision, { forzarEnvioN8n: true })
+          : await emitir(periodo.id, depsEmision);
         if (!resultado.ok) {
           erroresEmision += 1;
           detallesError.push(

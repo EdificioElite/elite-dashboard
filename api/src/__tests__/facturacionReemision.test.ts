@@ -859,4 +859,357 @@ describe('procesarFacturacionAerotermia y reemisiones pendientes', () => {
 
     expect(procesarReemision).toHaveBeenCalledTimes(2);
   });
+  it('mantiene el envío forzado en reintentos de reemisión con reenviar_email=true sobre factura de n8n', async () => {
+    config.facturacionAdminEmail = 'admin@example.com';
+    const configActiva: ParametrosFacturacion = { ...CONFIG, envioEmailActivo: true };
+    const periodoBase = periodoGuardado({
+      id: 'periodo-1',
+      reemisionPendiente: true,
+      reemisionReenviarEmail: true,
+      reemisiones: 1,
+      driveFolderId: 'carpeta-1',
+      driveExcelFileId: 'excel-old',
+    });
+    let detalleActual: DetalleFacturacionAdmin = {
+      ...periodoBase,
+      enviadoPorN8n: true,
+      recibos: [
+        reciboGuardado({
+          emailEstado: 'enviado',
+          emailIntentos: 1,
+          emailEnviadoAt: FI,
+          emailError: null,
+        }),
+      ],
+    };
+
+    const aPeriodoGuardado = (): PeriodoGuardado => {
+      const { recibos: _recibos, enviadoPorN8n: _enviadoPorN8n, ...periodo } = detalleActual;
+      return { ...periodo };
+    };
+
+    let fallarCorreo = true;
+    const correos = {
+      enviarReciboVecino: vi.fn(async () => {
+        if (fallarCorreo) throw new Error('SMTP caído');
+      }),
+      enviarResumenAdmin: vi.fn(async () => {
+        if (fallarCorreo) throw new Error('SMTP admin caído');
+      }),
+    };
+
+    const actualizarEmailRecibo = vi.fn(
+      async (
+        id: string,
+        estado: ReciboGuardado['emailEstado'],
+        intentos: number,
+        error: string | null,
+      ) => {
+        const recibo = detalleActual.recibos.find((candidato) => candidato.id === id);
+        if (recibo) {
+          recibo.emailEstado = estado;
+          recibo.emailIntentos = intentos;
+          recibo.emailError = error;
+          if (estado === 'enviado') recibo.emailEnviadoAt = FF;
+        }
+      },
+    );
+    const actualizarEmailAdminPeriodo = vi.fn(
+      async (
+        _id: string,
+        estado: PeriodoGuardado['adminEmailEstado'],
+        intentos: number,
+        error: string | null,
+      ) => {
+        detalleActual.adminEmailEstado = estado;
+        detalleActual.adminEmailIntentos = intentos;
+        detalleActual.adminEmailError = error;
+        if (estado === 'enviado') detalleActual.adminEmailEnviadoAt = FF;
+      },
+    );
+    const marcarCorreosOmitidos = vi.fn(async () => undefined);
+
+    const depsEmision: DepsEmision = {
+      obtenerPeriodo: vi.fn(async () => ({
+        ...aPeriodoGuardado(),
+        enviadoPorN8n: true,
+        recibos: detalleActual.recibos.map((recibo) => ({ ...recibo })),
+      })),
+      generarPdfRecibo: vi.fn(async () => Buffer.from('%PDF-NUEVO')),
+      generarExcelResumen: vi.fn(async () => Buffer.from('XLSX-NUEVO')),
+      carpetaFacturacionPeriodo: vi.fn(async () => 'carpeta-1'),
+      buscarArchivoEnCarpeta: vi.fn(async () => null),
+      subirPdfRecibo: vi.fn(async () => 'no-deberia-subir'),
+      subirExcelResumen: vi.fn(async () => 'no-deberia-subir'),
+      guardarDrivePeriodo: vi.fn(async () => undefined),
+      guardarPdfRecibo: vi.fn(async () => undefined),
+      marcarPeriodoEmitido: vi.fn(async () => undefined),
+      marcarPeriodoErrorEmision: vi.fn(async () => undefined),
+      marcarCorreosOmitidosPeriodo: marcarCorreosOmitidos,
+      facturaYaFacturadaPorN8n: vi.fn(async () => true),
+      actualizarEmailRecibo,
+      actualizarEmailAdminPeriodo,
+      correos,
+      adminConfigurado: true,
+    };
+
+    const guardarReemisionPeriodo = vi.fn(
+      async (id: string, periodoCalculado: PeriodoCalculado, recibos: ReciboReemitido[]) => {
+        const recibosActualizados = recibos.map((recibo, indice) => {
+          const anterior =
+            detalleActual.recibos.find((candidato) => candidato.piso === recibo.piso) ??
+            detalleActual.recibos[indice];
+          return {
+            ...(anterior ?? reciboGuardado({ id: `recibo-${indice + 1}` })),
+            ...recibo,
+            id: anterior?.id ?? `recibo-${indice + 1}`,
+            periodoId: id,
+            emailEstado: (recibo.email !== null && recibo.enviarEmail
+              ? 'pendiente'
+              : 'no_aplica') as ReciboGuardado['emailEstado'],
+            emailIntentos: 0,
+            emailEnviadoAt: null,
+            emailError: null,
+            createdAt: anterior?.createdAt ?? FI,
+            updatedAt: FF,
+          };
+        });
+        detalleActual = {
+          ...detalleActual,
+          ...periodoCalculado,
+          id,
+          estado: 'emitido',
+          reemisionPendiente: false,
+          reemisionReenviarEmail: true,
+          reemisionError: null,
+          reemisiones: periodoBase.reemisiones + 1,
+          reemitidoAt: FF,
+          adminEmailEstado: 'pendiente',
+          adminEmailIntentos: 0,
+          adminEmailEnviadoAt: null,
+          adminEmailError: null,
+          driveFolderId: 'carpeta-1',
+          driveExcelFileId: 'excel-nuevo-resumen-F-2026-001_v2.xlsx',
+          recibos: recibosActualizados,
+        };
+      },
+    );
+
+    const depsReemision: DepsReemision = {
+      cargarConfiguracion: vi.fn(async () => ({ ...configActiva })),
+      obtenerFacturaFacturable: vi.fn(async () => ({ ...FACTURA })),
+      ventanaLecturasMadrid: vi.fn(async () => VENTANA),
+      cargarVecinosFacturacion: vi.fn(async () => [VECINO]),
+      cargarLecturasDispositivos: vi.fn(async () => [LECTURA]),
+      calcularPeriodo: vi.fn(() => ({
+        ok: true as const,
+        periodo: { ...PERIODO_CALCULADO, parametros: configActiva },
+      })),
+      guardarIncidencia: vi.fn(async () => undefined),
+      eliminarIncidencia: vi.fn(async () => undefined),
+      cargarRecibosPeriodo: vi.fn(async () => detalleActual.recibos),
+      generarPdfRecibo: vi.fn(async () => Buffer.from('%PDF-NUEVO')),
+      generarExcelResumen: vi.fn(async () => Buffer.from('XLSX-NUEVO')),
+      carpetaFacturacionPeriodo: vi.fn(async () => 'carpeta-1'),
+      buscarArchivoEnCarpeta: vi.fn(async () => null),
+      subirPdfRecibo: vi.fn(async (_buffer: Buffer, nombre: string) => `pdf-nuevo-${nombre}`),
+      subirExcelResumen: vi.fn(async (_buffer: Buffer, nombre: string) => `excel-nuevo-${nombre}`),
+      actualizarPdfRecibo: vi.fn(async () => undefined),
+      actualizarExcelResumen: vi.fn(async () => undefined),
+      eliminarArchivoDrive: vi.fn(async () => undefined),
+      guardarReemisionPeriodo,
+      marcarReemisionError: vi.fn(async () => undefined),
+      marcarCorreosOmitidosPeriodo: marcarCorreosOmitidos,
+    };
+
+    const listarConCorreosPendientes = vi.fn(async (maxIntentos: number) => {
+      if (detalleActual.estado !== 'emitido') return [];
+      const adminPendiente =
+        (detalleActual.adminEmailEstado === 'pendiente' ||
+          detalleActual.adminEmailEstado === 'error') &&
+        detalleActual.adminEmailIntentos < maxIntentos;
+      const reciboPendiente = detalleActual.recibos.some(
+        (recibo) =>
+          (recibo.emailEstado === 'pendiente' || recibo.emailEstado === 'error') &&
+          recibo.emailIntentos < maxIntentos,
+      );
+      return adminPendiente || reciboPendiente ? [aPeriodoGuardado()] : [];
+    });
+
+    const deps = {
+      cargarConfiguracion: vi.fn(async () => ({ ...configActiva })),
+      listarFacturasFacturables: vi.fn(async () => []),
+      obtenerPeriodoPorFactura: vi.fn(async () => null),
+      ventanaLecturasMadrid: vi.fn(async () => VENTANA),
+      cargarVecinosFacturacion: vi.fn(async () => [VECINO]),
+      cargarLecturasDispositivos: vi.fn(async () => [LECTURA]),
+      calcularPeriodo: vi.fn(() => ({ ok: true as const, periodo: PERIODO_CALCULADO })),
+      guardarPeriodoCalculado: vi.fn(async () => 'periodo-1'),
+      guardarIncidencia: vi.fn(async () => undefined),
+      eliminarIncidencia: vi.fn(async () => undefined),
+      listarPeriodosPendientesEmision: vi.fn(async () => []),
+      listarPeriodosConCorreosPendientes: listarConCorreosPendientes,
+      listarPeriodosReemisionPendiente: vi.fn(async () =>
+        detalleActual.reemisionPendiente ? [aPeriodoGuardado()] : [],
+      ),
+      depsReemision,
+      depsEmision,
+      correos,
+    };
+
+    const primeraPasada = await procesarFacturacionAerotermia(deps);
+    expect(primeraPasada).toMatchObject({
+      reemisionesProcesadas: 1,
+      erroresReemision: 0,
+      ok: true,
+    });
+    expect(correos.enviarReciboVecino).toHaveBeenCalledTimes(1);
+    expect(correos.enviarResumenAdmin).toHaveBeenCalledTimes(1);
+    expect(detalleActual.recibos[0].emailEstado).toBe('error');
+    expect(detalleActual.recibos[0].emailIntentos).toBe(1);
+    expect(detalleActual.recibos[0].emailError).toBe('SMTP caído');
+    expect(detalleActual.adminEmailEstado).toBe('error');
+    expect(depsEmision.facturaYaFacturadaPorN8n).not.toHaveBeenCalled();
+    expect(listarConCorreosPendientes).toHaveBeenCalledTimes(1);
+    expect(marcarCorreosOmitidos).not.toHaveBeenCalled();
+
+    fallarCorreo = false;
+    correos.enviarReciboVecino.mockClear();
+    correos.enviarResumenAdmin.mockClear();
+    (depsEmision.facturaYaFacturadaPorN8n as ReturnType<typeof vi.fn>).mockClear();
+    actualizarEmailRecibo.mockClear();
+    actualizarEmailAdminPeriodo.mockClear();
+
+    const segundaPasada = await procesarFacturacionAerotermia(deps);
+    expect(segundaPasada).toMatchObject({
+      reemisionesProcesadas: 0,
+      erroresEmision: 0,
+      ok: true,
+    });
+    expect(listarConCorreosPendientes).toHaveBeenCalledWith(CONFIG.maxIntentosEmail);
+    expect(depsEmision.facturaYaFacturadaPorN8n).not.toHaveBeenCalled();
+    expect(correos.enviarReciboVecino).toHaveBeenCalledTimes(1);
+    expect(correos.enviarResumenAdmin).toHaveBeenCalledTimes(1);
+    expect(actualizarEmailRecibo).toHaveBeenLastCalledWith('recibo-1', 'enviado', 2, null);
+    expect(actualizarEmailAdminPeriodo).toHaveBeenLastCalledWith('periodo-1', 'enviado', 2, null);
+    expect(detalleActual.recibos[0].emailEstado).toBe('enviado');
+    expect(detalleActual.recibos[0].emailEstado).not.toBe('omitido');
+    expect(detalleActual.recibos[0].emailEstado).not.toBe('no_aplica');
+    expect(detalleActual.recibos[0].emailIntentos).toBe(2);
+    expect(detalleActual.adminEmailEstado).toBe('enviado');
+    expect(detalleActual.adminEmailEstado).not.toBe('omitido');
+    expect(detalleActual.reemisionReenviarEmail).toBe(true);
+    expect(marcarCorreosOmitidos).not.toHaveBeenCalled();
+    expect(createTransportMock).not.toHaveBeenCalled();
+  });
+
+  it('un periodo normal facturado por n8n sigue protegido en el reintento de correos', async () => {
+    config.facturacionAdminEmail = 'admin@example.com';
+    const periodoNormal = periodoGuardado({
+      id: 'periodo-normal',
+      reemisionPendiente: false,
+      reemisionReenviarEmail: false,
+      reemisiones: 0,
+      adminEmailEstado: 'error',
+      adminEmailIntentos: 1,
+      adminEmailEnviadoAt: null,
+      adminEmailError: 'SMTP admin caído',
+    });
+    let detalleActual: DetalleFacturacionAdmin = {
+      ...periodoNormal,
+      enviadoPorN8n: true,
+      recibos: [
+        reciboGuardado({
+          id: 'recibo-normal',
+          periodoId: 'periodo-normal',
+          emailEstado: 'error',
+          emailIntentos: 1,
+          emailEnviadoAt: null,
+          emailError: 'SMTP caído',
+        }),
+      ],
+    };
+    const aPeriodoGuardado = (): PeriodoGuardado => {
+      const { recibos: _recibos, enviadoPorN8n: _enviadoPorN8n, ...periodo } = detalleActual;
+      return { ...periodo };
+    };
+    const correos = {
+      enviarReciboVecino: vi.fn(async () => undefined),
+      enviarResumenAdmin: vi.fn(async () => undefined),
+    };
+    const actualizarEmailRecibo = vi.fn(
+      async (
+        id: string,
+        estado: ReciboGuardado['emailEstado'],
+        intentos: number,
+        error: string | null,
+      ) => {
+        const recibo = detalleActual.recibos.find((candidato) => candidato.id === id);
+        if (recibo) {
+          recibo.emailEstado = estado;
+          recibo.emailIntentos = intentos;
+          recibo.emailError = error;
+        }
+      },
+    );
+    const actualizarEmailAdminPeriodo = vi.fn(
+      async (
+        _id: string,
+        estado: PeriodoGuardado['adminEmailEstado'],
+        intentos: number,
+        error: string | null,
+      ) => {
+        detalleActual.adminEmailEstado = estado;
+        detalleActual.adminEmailIntentos = intentos;
+        detalleActual.adminEmailError = error;
+      },
+    );
+    const facturaYaFacturadaPorN8n = vi.fn(async () => true);
+    const depsEmision: DepsEmision = {
+      obtenerPeriodo: vi.fn(async () => ({
+        ...aPeriodoGuardado(),
+        enviadoPorN8n: true,
+        recibos: detalleActual.recibos.map((recibo) => ({ ...recibo })),
+      })),
+      facturaYaFacturadaPorN8n,
+      actualizarEmailRecibo,
+      actualizarEmailAdminPeriodo,
+      correos,
+      adminConfigurado: true,
+    };
+    const deps = {
+      cargarConfiguracion: vi.fn(async () => ({ ...CONFIG })),
+      listarFacturasFacturables: vi.fn(async () => []),
+      obtenerPeriodoPorFactura: vi.fn(async () => null),
+      listarPeriodosPendientesEmision: vi.fn(async () => []),
+      listarPeriodosConCorreosPendientes: vi.fn(async () => [aPeriodoGuardado()]),
+      listarPeriodosReemisionPendiente: vi.fn(async () => []),
+      depsEmision,
+      correos,
+    };
+
+    const resumen = await procesarFacturacionAerotermia(deps);
+    expect(resumen).toMatchObject({ erroresEmision: 0, ok: true });
+    expect(facturaYaFacturadaPorN8n).toHaveBeenCalledWith('F-2026-001');
+    expect(correos.enviarReciboVecino).not.toHaveBeenCalled();
+    expect(correos.enviarResumenAdmin).not.toHaveBeenCalled();
+    expect(actualizarEmailRecibo).toHaveBeenCalledWith(
+      'recibo-normal',
+      'omitido',
+      1,
+      'enviado por n8n',
+    );
+    expect(actualizarEmailAdminPeriodo).toHaveBeenCalledWith(
+      'periodo-normal',
+      'omitido',
+      1,
+      'enviado por n8n',
+    );
+    expect(detalleActual.recibos[0].emailEstado).toBe('omitido');
+    expect(detalleActual.recibos[0].emailError).toBe('enviado por n8n');
+    expect(detalleActual.adminEmailEstado).toBe('omitido');
+    expect(detalleActual.adminEmailError).toBe('enviado por n8n');
+    expect(createTransportMock).not.toHaveBeenCalled();
+  });
+
 });
