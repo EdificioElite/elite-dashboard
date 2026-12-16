@@ -239,6 +239,8 @@ interface DepsMock {
   listarPeriodosPendientesEmision: ReturnType<typeof vi.fn>;
   listarPeriodosConCorreosPendientes: ReturnType<typeof vi.fn>;
   emitirPeriodo: ReturnType<typeof vi.fn>;
+  listarPeriodosReemisionPendiente: ReturnType<typeof vi.fn>;
+  procesarPeriodoReemision: ReturnType<typeof vi.fn>;
   depsEmision?: Record<string, unknown>;
 }
 
@@ -257,6 +259,8 @@ function crearDeps(overrides: Partial<DepsMock> = {}): DepsMock {
     listarPeriodosPendientesEmision: vi.fn(async () => []),
     listarPeriodosConCorreosPendientes: vi.fn(async () => []),
     emitirPeriodo: vi.fn(async () => ({ ok: true })),
+    listarPeriodosReemisionPendiente: vi.fn(async () => []),
+    procesarPeriodoReemision: vi.fn(async () => ({ ok: true })),
     ...overrides,
   };
 }

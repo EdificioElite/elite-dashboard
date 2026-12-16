@@ -11,6 +11,10 @@ import {
   type ResultadoEmision,
 } from './emision';
 import {
+  procesarPeriodoReemision,
+  type DepsReemision,
+} from './reemision';
+import {
   cargarConfiguracionFacturacion,
   cargarLecturasDispositivos,
   cargarVecinosFacturacion,
@@ -20,6 +24,7 @@ import {
   listarFacturasFacturables,
   listarPeriodosConCorreosPendientes,
   listarPeriodosPendientesEmision,
+  listarPeriodosReemisionPendiente,
   obtenerPeriodoPorFactura,
   ventanaLecturasMadrid,
   type PeriodoGuardado,
@@ -44,6 +49,8 @@ export interface ResumenFacturacion {
   periodosEmitidos: number;
   erroresEmision: number;
   erroresCalculo: number;
+  reemisionesProcesadas: number;
+  erroresReemision: number;
   ok: boolean;
 }
 
@@ -85,6 +92,12 @@ export interface DepsServicioFacturacion {
   ) => Promise<ResultadoEmision>;
   depsEmision?: DepsEmision;
   correos?: CorreosFacturacion;
+  listarPeriodosReemisionPendiente?: () => Promise<PeriodoGuardado[]>;
+  procesarPeriodoReemision?: (
+    periodo: PeriodoGuardado,
+    deps?: DepsReemision,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  depsReemision?: DepsReemision;
 }
 
 function mensajeError(err: unknown): string {
@@ -122,6 +135,10 @@ export async function procesarFacturacionAerotermia(
     deps.listarPeriodosConCorreosPendientes ?? listarPeriodosConCorreosPendientes;
   const emitir = deps.emitirPeriodo ?? emitirPeriodo;
   const depsEmisionBase = deps.depsEmision;
+  const listarReemisiones =
+    deps.listarPeriodosReemisionPendiente ?? listarPeriodosReemisionPendiente;
+  const procesarReemision =
+    deps.procesarPeriodoReemision ?? procesarPeriodoReemision;
 
   const configuracion = await cargarConfiguracion();
   const validacion = validarParametrosFacturacion(configuracion);
@@ -142,6 +159,8 @@ export async function procesarFacturacionAerotermia(
   let periodosEmitidos = 0;
   let erroresEmision = 0;
   let erroresCalculo = 0;
+  let reemisionesProcesadas = 0;
+  let erroresReemision = 0;
   const detallesError: string[] = [];
 
   let vecinos: VecinoFacturacion[] | null = null;
@@ -266,6 +285,72 @@ export async function procesarFacturacionAerotermia(
     }
   }
 
+  const depsReemision: DepsReemision = {
+    ...(deps.depsReemision ?? {}),
+    ...(deps.correos ? { correos: deps.correos } : {}),
+    ...(deps.depsEmision ? { depsEmision: deps.depsEmision } : {}),
+    adminConfigurado,
+  };
+
+  let reemisionesPendientes: PeriodoGuardado[] = [];
+  try {
+    reemisionesPendientes = await listarReemisiones();
+  } catch (err) {
+    erroresReemision += 1;
+    detallesError.push(
+      `Error listando periodos con reemisión pendiente de facturación: ${mensajeError(err)}`,
+    );
+    logger.error(
+      { err, job: JOB_FACTURACION },
+      'Error al listar periodos con reemisión pendiente de facturación',
+    );
+  }
+
+  for (const periodo of reemisionesPendientes) {
+    try {
+      const resultado = await procesarReemision(periodo, depsReemision);
+      if (resultado.ok) {
+        reemisionesProcesadas += 1;
+        periodosEmitidosEnPasada.add(periodo.id);
+        logger.info(
+          {
+            job: JOB_FACTURACION,
+            periodo: periodo.id,
+            factura: periodo.numeroFacturaElectrica,
+          },
+          'Reemisión de periodo de facturación completada',
+        );
+      } else {
+        erroresReemision += 1;
+        detallesError.push(
+          `Error de reemisión del periodo ${periodo.id}: ${resultado.error ?? 'error desconocido'}`,
+        );
+        logger.error(
+          {
+            job: JOB_FACTURACION,
+            periodo: periodo.id,
+            factura: periodo.numeroFacturaElectrica,
+          },
+          'Reemisión de periodo de facturación fallida',
+        );
+      }
+    } catch (err) {
+      erroresReemision += 1;
+      detallesError.push(
+        `Error de reemisión del periodo ${periodo.id}: ${mensajeError(err)}`,
+      );
+      logger.error(
+        {
+          err,
+          job: JOB_FACTURACION,
+          periodo: periodo.id,
+          factura: periodo.numeroFacturaElectrica,
+        },
+        'Error inesperado al reemitir periodo de facturación',
+      );
+    }
+  }
+
   if (parametros.envioEmailActivo) {
     let periodosConCorreosPendientes: PeriodoGuardado[] = [];
     try {
@@ -325,7 +410,10 @@ export async function procesarFacturacionAerotermia(
   }
 
   const ok =
-    incidencias === 0 && erroresEmision === 0 && erroresCalculo === 0;
+    incidencias === 0 &&
+    erroresEmision === 0 &&
+    erroresCalculo === 0 &&
+    erroresReemision === 0;
   const resumen: ResumenFacturacion = {
     facturasFacturables: facturas.length,
     periodosCreados,
@@ -334,6 +422,8 @@ export async function procesarFacturacionAerotermia(
     periodosEmitidos,
     erroresEmision,
     erroresCalculo,
+    reemisionesProcesadas,
+    erroresReemision,
     ok,
   };
 
@@ -341,7 +431,7 @@ export async function procesarFacturacionAerotermia(
     const detalle = detallesError.length > 0 ? `; ${detallesError.join('; ')}` : '';
     const mensaje =
       `Facturación aerotermia con errores ` +
-      `(incidencias=${incidencias}, erroresEmision=${erroresEmision}, erroresCalculo=${erroresCalculo})` +
+      `(incidencias=${incidencias}, erroresEmision=${erroresEmision}, erroresCalculo=${erroresCalculo}, erroresReemision=${erroresReemision})` +
       detalle;
     logger.error({ job: JOB_FACTURACION, ...resumen }, 'Pasada de facturación de aerotermia con errores');
     throw new ErrorFacturacionAerotermia(mensaje, resumen);
