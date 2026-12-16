@@ -368,9 +368,12 @@ generación de ficheros y envío, para poder probarlo sin Drive ni SMTP.
   por un hueco de ingesta.
 - Verificado en una ejecución real de n8n: `facturaelectrica.startdate` y
   `enddate` llegan al workflow como medianoche de Madrid serializada en UTC
-  (`...T23:00:00.000Z` en invierno) y `ConsumoMensual` selecciona muestras a
-  las 00:00 de Madrid (`created_ini`/`created_fin` con offset `+01:00`). Por
-  tanto esta ventana coincide con el comportamiento de n8n y no introduce un
+  (`...T23:00:00.000Z` en invierno y `...T22:00:00.000Z` en verano; por
+  ejemplo, el 1 de junio de 2026 a las 00:00 de Madrid llega como
+  `2026-05-31T22:00:00.000Z`) y `ConsumoMensual` selecciona muestras a las
+  00:00 de Madrid (`created_ini`/`created_fin` con offset `+01:00`). No es un
+  `DATE` a medianoche UTC, que siempre sería `T00:00:00.000Z`. Por tanto esta
+  ventana coincide con el comportamiento de n8n y no introduce un
   desplazamiento UTC; aun así el validador compara las marcas de lectura
   históricas con las calculadas.
 - Las pruebas cubren meses con cambio de hora (marzo y octubre) y la
