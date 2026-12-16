@@ -60,6 +60,7 @@ const PERIODO: PeriodoCalculado = {
   kwhTotalAcs: 46,
   kwhTotalViviendas: 546,
   m3TotalAcs: 1,
+  parametros: PARAMETROS,
   recibos: [
     {
       idFactura: 'F-2026-001-1A',

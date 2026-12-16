@@ -323,6 +323,7 @@ export function calcularPeriodo(
     kwhTotalAcs: round0(kwhTotalAcsRaw),
     kwhTotalViviendas: round0(kwhTotalViviendasRaw),
     m3TotalAcs: round3(m3TotalAcsRaw),
+    parametros: { ...config },
     recibos,
   };
 

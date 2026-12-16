@@ -91,6 +91,7 @@ export interface PeriodoCalculado {
   kwhTotalAcs: number;
   kwhTotalViviendas: number;
   m3TotalAcs: number;
+  parametros: ParametrosFacturacion;
   recibos: ReciboCalculado[];
 }
 
