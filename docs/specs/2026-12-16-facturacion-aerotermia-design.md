@@ -339,7 +339,7 @@ borra cuando el periodo se crea con éxito.
 | Columna | Tipo | Notas |
 |---|---|---|
 | `factura_suministro_id` | `uuid` PK FK `facturas_suministro(id)` ON DELETE CASCADE | |
-| `codigo` | `varchar(40)` NOT NULL | `lecturas_incompletas`, `lecturas_desfasadas`, `contador_sin_vecino`, etc. |
+| `codigo` | `varchar(40)` NOT NULL | `lecturas_incompletas`, `lecturas_desfasadas`, `contador_sin_vecino`, `contador_cambio_piso`, etc. |
 | `detalle` | `text` | Descripción para el administrador |
 | `created_at`, `updated_at` | `timestamptz` | |
 
@@ -422,10 +422,13 @@ generación de ficheros y envío, para poder probarlo sin Drive ni SMTP.
   delta de cada contador por separado y se suman los consumos en un único
   recibo del piso; `device_identifications` guarda la lista. `lectura_inicio`
   y `lectura_fin` son la mínima y la máxima de los contadores implicados.
-- Si aparece una lectura cuyo `device_position` no corresponde a ningún
-  `vecinos.piso`, el periodo queda bloqueado en `facturacion_incidencias` con
-  código `contador_sin_vecino` y no se emite parcialmente: se corrige en
-  `vecinos`/contadores antes de reintentar.
+- Si un contador tiene `device_position` distinto al inicio y al final del
+  periodo (reasignación de piso o error de alta), el periodo queda bloqueado
+  con código `contador_cambio_piso`; no se agrupa a ciegas en un solo piso.
+- Si aparece una lectura cuyo `device_position` es nulo o no corresponde a
+  ningún `vecinos.piso`, el periodo queda bloqueado en
+  `facturacion_incidencias` con código `contador_sin_vecino` y no se emite
+  parcialmente: se corrige en `vecinos`/contadores antes de reintentar.
 - Calor/frío inicial y final: `ROUND(energía_wh / 1000.0)` a kWh enteros, como
   en n8n; ACS en m³ redondeado a 3 decimales.
 - Consumos: `kwh_calor = final - inicial`, `kwh_frio = final - inicial`,
@@ -586,9 +589,11 @@ detectar cualquier cambio de aritmética.
 4. Pausar el workflow `Facturacion Aerotermia` y su monitor de Uptime Kuma.
 5. Ejecutar una última pasada de la tarea para incorporar facturas nuevas;
    cambiar `FACTURACION_FUENTE_RECIBOS=nueva` y desplegar/reiniciar la API.
-6. Comprobar `GET /api/facturas` de un piso, la descarga de PDF y Home
-   Assistant. Cuando se decida, activar `envio_email_activo` desde
-   `/admin/facturacion`.
+6. **En el mismo corte**, activar `envio_email_activo` en la configuración y
+   ejecutar la primera pasada del dashboard, de modo que los periodos nuevos
+   enviados por el dashboard salgan ya por correo. Comprobar `GET /api/facturas`
+   de un piso, la descarga de PDF, Home Assistant y que **ningún recibo
+   elegible del periodo nuevo queda en `omitido`**.
 
 ### 10.4 Rollback
 
@@ -612,16 +617,20 @@ detectar cualquier cambio de aritmética.
 
 ### 10.5 Fases de entrega
 
-La spec es una sola, pero la implementación se puede PR-ear por fases:
+La spec es una sola, pero la implementación se puede PR-ear por fases. **El
+corte va después de implementar correos/reemisión** para que no quede ningún
+periodo sin envío entre el cese de n8n y la activación de correos:
 
 1. Cálculo puro + tests de aritmética/periodo + script `facturacion:validar`
    (sin tablas nuevas; se ejecuta contra las tablas existentes).
 2. Migración/tablas + tarea + PDF/Excel/Drive + `/admin/facturacion` +
-   sección en `/admin/estado` + métricas, con correos apagados.
-3. Corte y rollback (`FACTURACION_FUENTE_RECIBOS` de `legacy` a `nueva` y
-   pausa de n8n).
-4. Activación del envío de correos y reemisión manual (con la acción de
-   reintento de envíos).
+   sección en `/admin/estado` + métricas + API de lectura en modo `nueva`
+   (por defecto `legacy`), con correos apagados.
+3. Correos, reintentos, reemisión manual y activación en la configuración
+   (desplegado con el interruptor apagado mientras n8n sigue enviando).
+4. Corte y rollback: pausar n8n y su monitor, activar `envio_email_activo` en
+   el mismo paso, ejecutar la primera pasada del dashboard y verificar. Antes
+   de este paso todo el código de correos y reemisión está ya desplegado.
 
 ### 10.6 Reemisión manual de un periodo
 
@@ -831,7 +840,7 @@ personales sensibles.
   `grafana/observabilidad.json`:
   - `dashboard_facturacion_periodos_total{outcome}` (`emitido`, `error`)
   - `dashboard_facturacion_incidencias_total{codigo}` (`lecturas_incompletas`,
-    `lecturas_desfasadas`, `contador_sin_vecino`)
+    `lecturas_desfasadas`, `contador_sin_vecino`, `contador_cambio_piso`)
   - `dashboard_facturacion_recibos_total{outcome}` (`pdf`, `error`,
     `email_enviado`, `email_omitido`, `email_error`)
   - `dashboard_facturacion_reemisiones_total{outcome}` (`ok`, `error`)
