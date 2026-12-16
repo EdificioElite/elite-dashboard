@@ -253,6 +253,36 @@ export const contadoresUltimaIngestaTimestamp = new Gauge({
   help: 'Epoch (segundos) de la última ingesta de contadores exitosa',
 });
 
+export const facturacionPeriodosTotal = new Counter({
+  name: 'dashboard_facturacion_periodos_total',
+  help: 'Total de periodos de facturación emitidos o fallidos',
+  labelNames: ['outcome'],
+});
+
+export const facturacionIncidenciasTotal = new Counter({
+  name: 'dashboard_facturacion_incidencias_total',
+  help: 'Total de incidencias de cálculo de facturación registradas',
+  labelNames: ['codigo'],
+});
+
+export const facturacionRecibosTotal = new Counter({
+  name: 'dashboard_facturacion_recibos_total',
+  help: 'Total de recibos de facturación procesados',
+  labelNames: ['outcome'],
+});
+
+export const facturacionReemisionesTotal = new Counter({
+  name: 'dashboard_facturacion_reemisiones_total',
+  help: 'Total de reemisiones de facturación procesadas',
+  labelNames: ['outcome'],
+});
+
+export const facturacionConfigTotal = new Counter({
+  name: 'dashboard_facturacion_config_total',
+  help: 'Total de acciones sobre la configuración de facturación',
+  labelNames: ['action'],
+});
+
 export const docsTokensTotal = new Counter({
   name: 'dashboard_docs_tokens_total',
   help: 'Total de tokens de documentación emitidos',
