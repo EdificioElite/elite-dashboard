@@ -302,8 +302,10 @@ JOIN con periodos; índices por `periodo_id` y `email_estado` parcial.
 `email_estado`:
 
 - `no_aplica`: el recibo no aplica a envío (sin email o `enviar_email = false`).
-- `omitido`: había destinatario pero el envío global estaba desactivado al
-  emitir el periodo.
+- `omitido`: había destinatario pero no se envió: porque el envío global estaba
+  desactivado al emitir, o porque la factura ya constaba `facturada = true` en
+  `facturaelectrica` (enviada por n8n; se guarda `email_error = 'enviado por n8n'`
+  como motivo visible).
 - `pendiente`: pendiente de envío con el envío activo.
 - `enviado` / `error`: resultado del intento.
 
@@ -586,14 +588,26 @@ detectar cualquier cambio de aritmética.
    administración (lectura legacy activa).
 3. Ejecutar la generación histórica completa con correos desactivados y
    revisar PDFs, Excel, recibos y estados en el dashboard.
-4. Pausar el workflow `Facturacion Aerotermia` y su monitor de Uptime Kuma.
-5. Ejecutar una última pasada de la tarea para incorporar facturas nuevas;
-   cambiar `FACTURACION_FUENTE_RECIBOS=nueva` y desplegar/reiniciar la API.
-6. **En el mismo corte**, activar `envio_email_activo` en la configuración y
-   ejecutar la primera pasada del dashboard, de modo que los periodos nuevos
-   enviados por el dashboard salgan ya por correo. Comprobar `GET /api/facturas`
-   de un piso, la descarga de PDF, Home Assistant y que **ningún recibo
-   elegible del periodo nuevo queda en `omitido`**.
+4. **Comprobaciones previas al corte (no cortar si alguna devuelve filas):**
+   - `facturaelectrica` no tiene facturas `facturada = false` dentro de la
+     ventana de 6 meses de n8n (`startdate >= date_trunc('month', now() - interval '6 months')`);
+     si las hay, esperar o lanzar el workflow de n8n antes de pausarlo.
+   - toda factura con `facturaelectrica.facturada = true` tiene su periodo en
+     `facturacion_periodos` (o al menos las del rango generado).
+   - no hay `facturacion_incidencias` abiertas para facturas que n8n ya facturó.
+5. Pausar el workflow `Facturacion Aerotermia` y su monitor de Uptime Kuma.
+6. Ejecutar una **última pasada de la tarea con `envio_email_activo = false`**
+   para incorporar lo que n8n ya facturó; comprobar que esas facturas tienen
+   periodo `emitido` y recibos elegibles en `omitido`.
+7. Activar `envio_email_activo` en la configuración (anotar la hora de corte,
+   p. ej. `facturacion_config.updated_at`), cambiar
+   `FACTURACION_FUENTE_RECIBOS=nueva` y desplegar/reiniciar la API.
+8. A partir de ahí, cada factura nueva sale por correo. Hacer la comprobación
+   de `GET /api/facturas` de un piso, descarga de PDF y Home Assistant; cuando
+   llegue la primera factura posterior al corte, verificar que **ningún recibo
+   elegible con `facturacion_periodos.calculado_en > <hora de corte>` queda en
+   `omitido`** (los periodos anteriores están en `omitido` legítimamente porque
+   los envió n8n).
 
 ### 10.4 Rollback
 
@@ -742,6 +756,13 @@ se ponía `facturada = false`.
 - El envío se controla con `envio_email_activo` de `facturacion_config`,
   inicialmente `false`. Con `false` no se llama a SMTP en ningún caso; los
   recibos con destinatario quedan en `email_estado = 'omitido'`.
+- **Protección frente a n8n:** antes de enviar los correos de un periodo, si su
+  `numero_factura_electrica` existe en `facturaelectrica` con
+  `facturada = true`, se marca como `omitido` (con
+  `email_error = 'enviado por n8n'`/`admin_email_error = 'enviado por n8n'`)
+  **aunque `envio_email_activo` esté activo**. Así una factura que n8n ya
+  envió no puede volver a salir si su incidencia se resuelve después del corte.
+  Es una lectura temporal de la tabla legacy; se eliminará cuando n8n se retire.
 - Cuando está activo, el envío es por recibo (y un resumen por periodo al
   administrador) y registra `enviado`/`error` con fecha, intentos y error; un
   fallo en un destinatario no revierte los PDFs ni los demás recibos. No se
@@ -966,6 +987,11 @@ Al terminar, en `EdificioElite/docs` (rama y PR propios):
 20. Una incidencia persistente mantiene la tarea `facturacion-aerotermia` en
     `error` como recordatorio diario; la métrica de incidencias por código
     permite separar bloqueo de datos de fallo técnico en Grafana.
+21. Si `facturaelectrica` tiene la factura con `facturada = true`, el periodo
+    nunca envía correos aunque el envío esté activo (estado `omitido` con
+    motivo `'enviado por n8n'`); el corte solo se hace tras comprobar que no
+    hay pendientes de n8n, que lo enviado por n8n tiene periodo y que no hay
+    incidencias abiertas de facturas ya facturadas.
 
 ## 20. Pendientes y trabajo futuro
 

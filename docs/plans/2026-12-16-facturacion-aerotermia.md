@@ -104,6 +104,7 @@ git commit -m "feat(api): añade cálculo puro de facturación de aerotermia"
   - `cargarLecturasDispositivos(inicio:Date, fin:Date): Promise<LecturaDispositivo[]>`
   - `cargarFacturasHistoricas(): Promise<FacturaHistorica[]>` (solo `SELECT` a `facturas`)
   - `cargarFacturaelectricaHistorica(): Promise<FacturaElectricaHistorica[]>` (solo `SELECT` a `facturaelectrica` y `facturas_suministro` para cobertura/consumo)
+  - `facturaYaFacturadaPorN8n(numeroFactura:string): Promise<boolean>` (`SELECT EXISTS` en `facturaelectrica` por `id = $1 AND facturada = true`)
 
 - [ ] **Step 1: Escribir tests con `query` mockeado**
 
@@ -111,6 +112,7 @@ Verificar SQL y parámetros:
 - filtro de facturas por `tipo='electricidad'`, `linea_id`, `clase_factura='consumo'`, `estado='procesada'`, `importe`/`periodos`/`numero_factura` no nulos;
 - `ventanaLecturasMadrid` contiene `AT TIME ZONE 'Europe/Madrid'` y ambos parámetros;
 - consulta de lecturas: CTE de dispositivos con al menos una lectura en `[inicio, fin]`, `DISTINCT ON` para primera y última **dentro** de `[inicio, fin]` (sin límites abiertos a lecturas fuera del periodo), columnas raw `energy_wh_*` y `volume_m3_inst_value_0_1_0`, sin `COALESCE` a 0; contadores retirados fuera del periodo no aparecen;
+- `facturaYaFacturadaPorN8n` devuelve true/false y consulta solo `SELECT` a `facturaelectrica` con `facturada = true`;
 - consultas históricas solo `SELECT`, sin escrituras; mapeo snake_case→camelCase.
 
 - [ ] **Step 2: Ejecutar y ver que falla**
@@ -838,12 +840,13 @@ git commit -m "feat(api): añade persistencia de correos y reemisión"
 - Test: `api/src/__tests__/facturacionEmision.test.ts`, `api/src/__tests__/facturacionServicio.test.ts`
 
 **Interfaces:**
-- Consumes: Task 19/20.
-- Produces: `emitirPeriodo` envía correos si `envioEmailActivo=true` respetando `enviar_email`, `maxIntentosEmail`, `email_estado` y `admin_email_estado`; reintenta `pendiente`/`error` (también de periodos `emitido`); nunca reenvía `enviado`/`omitido`/`no_aplica`; `procesarFacturacionAerotermia` procesa esos reintentos.
+- Consumes: Task 19/20/2 (`facturaYaFacturadaPorN8n`).
+- Produces: `emitirPeriodo` envía correos si `envioEmailActivo=true` y la factura no consta `facturada=true` en `facturaelectrica`, respetando `enviar_email`, `maxIntentosEmail`, `email_estado` y `admin_email_estado`; reintenta `pendiente`/`error` (también de periodos `emitido`); nunca reenvía `enviado`/`omitido`/`no_aplica`; `procesarFacturacionAerotermia` procesa esos reintentos.
 
-- [ ] **Step 1: Escribir tests (incluye P5)**
+- [ ] **Step 1: Escribir tests (incluye P5 y R1.a)**
 
 - Con `envioEmailActivo=true`: envía a elegibles y resumen admin, actualiza `enviado`/`error` e intentos; un fallo no revierte PDFs; reintento de `error` hasta `maxIntentosEmail`; `omitido`/`enviado` no se reenvían.
+- **R1.a:** con `envioEmailActivo=true` y `facturaelectrica.facturada=true` para ese `numero_factura_electrica`, no se llama a SMTP y los recibos elegibles y el resumen admin quedan en `omitido` con `email_error`/`admin_email_error` = `'enviado por n8n'`. Con `facturada=false` o sin fila en `facturaelectrica`, sí se envía.
 - **Test de extremo a extremo del orquestador (P5):** simular un histórico generado con `envioEmailActivo=false` (recibos y resumen admin en `omitido`), cambiar la configuración a `true`, ejecutar `procesarFacturacionAerotermia` y comprobar que `correos`/SMTP recibe **0 llamadas** para esos periodos. Después crear un periodo nuevo con `true` y comprobar que sí se envía.
 - `reenviar_email=false` en reemisión no reenvía; probar en Task 22.
 
@@ -964,8 +967,27 @@ git commit -m "feat: añade reemisión, reintentos y activación de correos"
 Incluir comandos exactos:
 - validación en producción (solo lectura): `docker exec dashboard-api node dist/scripts/facturacionValidar.js ...` (valores por flags, sin secretos);
 - generación histórica con correos desactivados: `node dist/scripts/facturacionGenerar.js` (toma el lock de la tarea; si está ocupado, esperar);
-- **orden de corte sin hueco de correos:** pausar workflow `Facturacion Aerotermia` y su monitor de Uptime Kuma; en el mismo paso activar `envio_email_activo` desde `/admin/facturacion`, cambiar `FACTURACION_FUENTE_RECIBOS=nueva` y redesplegar/reiniciar API; ejecutar la primera pasada manual de `facturacion-aerotermia` antes de dar el corte por cerrado;
-- comprobaciones: `GET /api/facturas` de un piso, descarga de PDF, Home Assistant, y **ningún recibo elegible del periodo nuevo queda en `omitido`** (consulta SQL de comprobación en el runbook); la configuración debe mostrar envío activo;
+- **comprobaciones previas al corte (no cortar si alguna devuelve filas):** las tres consultas SQL del §10.3 de la spec:
+  1. `facturaelectrica` con `facturada=false` y `startdate >= date_trunc('month', now() - interval '6 months')`;
+  2. `facturaelectrica` con `facturada=true` sin periodo en `facturacion_periodos` (limitar al rango generado; ajustar nombres de columnas a la migración 021);
+  3. `facturacion_incidencias` abiertas para facturas que `facturaelectrica` marca `facturada=true`.
+  Si la 1 devuelve filas, esperar o lanzar `Facturacion Aerotermia` en n8n antes de pausarlo.
+- **orden exacto del corte (R2):**
+  1. pasar las comprobaciones previas;
+  2. pausar el workflow `Facturacion Aerotermia` y su monitor de Uptime Kuma;
+  3. ejecutar la **última pasada de `facturacion-aerotermia` con `envio_email_activo=false`** (incorpora lo que n8n ya facturó) y comprobar que las facturas con `facturaelectrica.facturada=true` tienen periodo `emitido` y recibos elegibles en `omitido`;
+  4. activar `envio_email_activo` desde `/admin/facturacion`, anotar la hora del corte (`SELECT updated_at FROM facturacion_config`), cambiar `FACTURACION_FUENTE_RECIBOS=nueva` y redesplegar/reiniciar la API;
+  5. a partir de aquí, cada factura nueva sale por correo; con la primera factura posterior al corte ejecutar la comprobación:
+     ```sql
+     SELECT p.id, p.numero_factura_electrica, r.piso
+     FROM facturacion_periodos p
+     JOIN facturacion_recibos r ON r.periodo_id = p.id
+     WHERE p.calculado_en > '<hora de corte>'
+       AND r.email_estado = 'omitido'
+       AND r.email IS NOT NULL AND r.enviar_email = true;
+     ```
+     Debe devolver 0 filas; los periodos anteriores al corte están en `omitido` legítimamente porque los envió n8n;
+- comprobaciones: `GET /api/facturas` de un piso, descarga de PDF, Home Assistant y que la configuración muestra envío activo y la tarea `facturacion-aerotermia` aparece en `/admin/estado`;
 - verificación manual antes del corte: generar un PDF de un periodo histórico real en local (sin commitearlo) y compararlo visualmente con el PDF actual de Drive;
 - rollback: volver a `legacy`, reactivar n8n, **antes** marcar `facturaelectrica.facturada = true` para las facturas emitidas por el dashboard con `SELECT` previo por `numero_factura_electrica`/`emitido_en` y `UPDATE` documentado, o reactivar con envío a vecinos desactivado; excepción manual documentada. Si se hubieran enviado correos desde el dashboard, documentar el estado antes de reactivar y no reenviar a los que consten `enviado`;
 - si hay incidencias persistentes, recordar que la tarea termina en error a propósito y que la alerta de incidencias/`dashboard_facturacion_incidencias_total` las separa de fallos técnicos.
