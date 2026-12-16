@@ -340,6 +340,7 @@ async function procesarEnviosCorreos({
             'No se pudo marcar un recibo como omitido por envío previo de n8n',
           );
         }
+        facturacionRecibosTotal.inc({ outcome: 'email_omitido' });
       }
       if (adminCandidato) {
         try {
@@ -397,6 +398,10 @@ async function procesarEnviosCorreos({
         'Error al enviar recibo de facturación',
       );
     }
+
+    facturacionRecibosTotal.inc({
+      outcome: errorEnvio === null ? 'email_enviado' : 'email_error',
+    });
 
     try {
       if (errorEnvio === null) {

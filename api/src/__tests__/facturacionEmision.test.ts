@@ -665,6 +665,8 @@ describe('emitirPeriodo', () => {
       1,
       null,
     );
+    expect(await valorMetrica(facturacionRecibosTotal, { outcome: 'email_enviado' })).toBe(1);
+    expect(await valorMetrica(facturacionRecibosTotal, { outcome: 'email_error' })).toBe(0);
     expect(createTransportMock).not.toHaveBeenCalled();
   });
 
@@ -710,6 +712,8 @@ describe('emitirPeriodo', () => {
       1,
       null,
     );
+    expect(await valorMetrica(facturacionRecibosTotal, { outcome: 'email_enviado' })).toBe(1);
+    expect(await valorMetrica(facturacionRecibosTotal, { outcome: 'email_error' })).toBe(1);
   });
 
   it('un fallo del resumen admin no invalida PDFs ni recibos de vecinos', async () => {
@@ -929,6 +933,7 @@ describe('emitirPeriodo', () => {
     );
     expect(depsN8n.subirPdfRecibo).toHaveBeenCalledTimes(1);
     expect(depsN8n.marcarPeriodoEmitido).toHaveBeenCalledWith('periodo-1');
+    expect(await valorMetrica(facturacionRecibosTotal, { outcome: 'email_omitido' })).toBe(1);
     expect(createTransportMock).not.toHaveBeenCalled();
 
     const depsNoFacturada = crearDeps(detalle, {
