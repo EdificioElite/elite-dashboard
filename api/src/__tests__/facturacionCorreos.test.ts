@@ -211,10 +211,10 @@ describe('enviarReciboVecino', () => {
     expect(mensaje.subject).toBe('Recibo Aerotermia FACT-2026-0001 del piso 6D');
     expect(mensaje.cc).toBeUndefined();
     expect(mensaje.replyTo).toBe('facturacion-cc@test.example');
-    expect(mensaje.html).toContain('01/04/2026 - 01/05/2026');
+    expect(mensaje.html).toContain('02/04/2026 - 02/05/2026');
     expect(mensaje.html).toContain('<strong>6D</strong>');
     expect(mensaje.html).toContain('Edificio Élite');
-    expect(mensaje.text).toContain('01/04/2026 - 01/05/2026');
+    expect(mensaje.text).toContain('02/04/2026 - 02/05/2026');
     expect(mensaje.text).toContain('6D');
     expect(mensaje.attachments).toEqual([
       {
@@ -268,9 +268,9 @@ describe('enviarResumenAdmin', () => {
     expect(mensaje.cc).toBe('facturacion-cc@test.example');
     expect(mensaje.replyTo).toBe('facturacion-cc@test.example');
     expect(mensaje.subject).toBe('Recibos Aerotermia - FACT-2026-0001');
-    expect(mensaje.html).toContain('01/04/2026 - 01/05/2026');
+    expect(mensaje.html).toContain('02/04/2026 - 02/05/2026');
     expect(mensaje.html).toContain('FACT-2026-0001');
-    expect(mensaje.text).toContain('01/04/2026 - 01/05/2026');
+    expect(mensaje.text).toContain('02/04/2026 - 02/05/2026');
     expect(mensaje.attachments).toEqual([
       {
         filename: 'resumen-FACT-2026-0001.xlsx',

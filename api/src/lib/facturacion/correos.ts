@@ -80,8 +80,8 @@ export async function enviarReciboVecino(
 ): Promise<void> {
   if (!recibo.email || !recibo.enviarEmail) return;
 
-  const inicio = formatFecha(periodo.periodoInicio);
-  const fin = formatFecha(periodo.periodoFin);
+  const inicio = formatFecha(periodo.fechaInicio);
+  const fin = formatFecha(periodo.fechaFin);
   const piso = escaparHtml(recibo.piso);
 
   const html = envolverHtml(`<p>Hola vecino,</p>
@@ -131,8 +131,8 @@ export async function enviarResumenAdmin(
     );
   }
 
-  const inicio = formatFecha(periodo.periodoInicio);
-  const fin = formatFecha(periodo.periodoFin);
+  const inicio = formatFecha(periodo.fechaInicio);
+  const fin = formatFecha(periodo.fechaFin);
   const numeroFactura = escaparHtml(periodo.numeroFactura);
 
   const html = envolverHtml(`<p>Hola,</p>
