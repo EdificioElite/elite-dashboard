@@ -240,6 +240,13 @@ del periodo.
 | `admin_email_intentos` | `smallint` NOT NULL DEFAULT `0` | Intentos de envío del resumen |
 | `admin_email_enviado_at` | `timestamptz` | |
 | `admin_email_error` | `text` | |
+| `reemision_pendiente` | `boolean` NOT NULL DEFAULT FALSE | Hay una reemisión solicitada pendiente de procesar |
+| `reemision_reenviar_email` | `boolean` NOT NULL DEFAULT FALSE | Si la reemisión debe reenviar correos corregidos |
+| `reemision_motivo` | `text` | Motivo indicado por el admin |
+| `reemision_solicitada_at` | `timestamptz` | |
+| `reemitido_at` | `timestamptz` | Última reemisión completada |
+| `reemisiones` | `smallint` NOT NULL DEFAULT 0 | Número de reemisiones completadas |
+| `reemision_error` | `text` | Error de la última reemisión fallida (los datos anteriores quedan intactos) |
 | `drive_folder_id` | `varchar(120)` | Carpeta del periodo en Drive |
 | `drive_excel_file_id` | `varchar(120)` | Excel resumen en Drive |
 | `calculado_en`, `emitido_en`, `updated_at` | `timestamptz` | |
@@ -489,6 +496,8 @@ detectar cualquier cambio de aritmética.
 - Los cambios de configuración solo afectan a facturas que aún no tienen
   periodo. Para recalcular un periodo ya creado haría falta una reemisión
   explícita (fuera de alcance inicial; ver §20).
+- En `facturacion_periodos`, los campos `reemision_*`/`reemitido_at`/`reemisiones`
+  reflejan el estado y el histórico de reemisiones manuales (§10.6).
 - La UI y la API de configuración son la única vía de edición; cada cambio se
   registra en `auditoria` con `before`/`after`.
 
@@ -593,7 +602,55 @@ La spec es una sola, pero la implementación se puede PR-ear por fases:
    sección en `/admin/estado` + métricas, con correos apagados.
 3. Corte y rollback (`FACTURACION_FUENTE_RECIBOS` de `legacy` a `nueva` y
    pausa de n8n).
-4. Activación del envío de correos (con la acción manual de reintento).
+4. Activación del envío de correos y reemisión manual (con la acción de
+   reintento de envíos).
+
+### 10.6 Reemisión manual de un periodo
+
+Un periodo `emitido`/`error` se puede recalcular y sustituir desde el dashboard
+para corregir una lectura, un coeficiente o un dato de vecino, igual que en n8n
+se ponía `facturada = false`.
+
+- **Interfaz:** botón **Reemitir** en `/admin/facturacion` (solo admin) con
+  confirmación, motivo opcional y casilla **Reenviar correos corregidos**
+  (desactivada por defecto). La petición se encola y el periodo muestra
+  `reemisión pendiente` hasta que la tarea lo procesa; no bloquea la petición
+  HTTP.
+- **API:** `POST /api/admin/facturacion/periodos/:id/reemitir` con
+  `{ motivo?, reenviar_email? }`; solo admin, rate limit y auditoría
+  (`facturacion.reemitir`). Solo admite periodos `emitido` o `error`; si ya hay
+  una reemisión pendiente devuelve `409`. La acción marca las columnas
+  `reemision_*` y lanza la tarea en segundo plano (o queda para la siguiente
+  pasada si el lock está ocupado).
+- **Proceso:**
+  1. La tarea toma los periodos con `reemision_pendiente = true`.
+  2. Recalcula en memoria con la configuración, `vecinos`, lecturas y factura
+     de suministro vigentes, aplicando las mismas validaciones/incidencias que
+     un periodo nuevo. Si falla alguna validación, no toca los datos ni los
+     PDFs anteriores: deja `reemision_pendiente = false`,
+     `reemision_error = motivo` y el periodo sigue `emitido` con su snapshot
+     anterior.
+  3. Genera los nuevos PDFs y Excel y los sube a Drive como archivos nuevos de
+     la misma carpeta (nombre con sufijo de versión, p. ej. `_v2`, para no
+     chocar con los existentes). Si falla una subida, borra lo subido y deja
+     el periodo anterior intacto.
+  4. En una transacción actualiza el periodo (snapshot, parámetros, totales y
+     estados) y sustituye los recibos por piso con los nuevos importes y
+     `drive_file_id`; después borra best-effort los archivos antiguos y limpia
+     `reemision_pendiente`, guarda `reemitido_at`, incrementa `reemisiones` y
+     limpia `reemision_error`.
+  5. **Correos:** si `reenviar_email = false`, conserva el historial de envíos
+     anterior de los pisos que siguen existiendo (no reenvía nada) y deja los
+     pisos nuevos según su elegibilidad; si `reenviar_email = true` y el envío
+     está activo, marca `pendiente` (intentos a 0) los recibos elegibles y el
+     resumen de administrador, de modo que la fase de correos los envía con
+     los PDFs/Excel nuevos. Nunca reenvía a quien no tenga `enviar_email` o
+     email. Con el envío desactivado, `reenviar_email = true` no llama a SMTP y
+     deja los correos en `omitido`/sin enviar, avisando en la UI.
+- **Trazabilidad:** auditoría con motivo, antes/después resumido y bandera de
+  reenvío; métrica `dashboard_facturacion_reemisiones_total{outcome}`
+  (`ok`/`error`); log con periodo y motivo. El periodo conserva el número de
+  reemisiones y fecha.
 
 ## 11. PDF, Excel y Drive
 
@@ -635,8 +692,10 @@ La spec es una sola, pero la implementación se puede PR-ear por fases:
 - Se reutiliza la API OAuth de Drive existente (`googleDrive.ts`); no se tocan
   los PDFs ni carpetas de n8n.
 - Antes de subir se comprueba si existe un archivo con el mismo nombre en la
-  carpeta; si existe se reutiliza su `file_id`. Los IDs se guardan en periodo y
-  recibo.
+  carpeta; si existe se reutiliza su `file_id` para reanudar una emisión
+  interrumpida. En una reemisión manual (§10.6) se crean archivos nuevos con
+  sufijo de versión (p. ej. `_v2`) y, tras actualizar la base, se borran
+  best-effort los anteriores. Los IDs se guardan en periodo y recibo.
 
 ## 12. Correos
 
@@ -709,6 +768,7 @@ edición requiere `requireAdmin`.
 | GET | `/api/admin/facturacion/periodos?estado=&limite=` | Visibilidad de periodos, incidencias y estado de generación |
 | GET | `/api/admin/facturacion/periodos/:id` | Detalle del periodo y recibos/errores |
 | POST | `/api/admin/facturacion/periodos/:id/reintentar-envios` | Reencola correos `pendiente`/`error` (admin); exige envío activo; audita |
+| POST | `/api/admin/facturacion/periodos/:id/reemitir` | Encola reemisión con configuración/datos vigentes (admin, motivo y `reenviar_email`; §10.6); audita |
 
 La ejecución manual reutiliza `POST /api/admin/tareas/facturacion-aerotermia/ejecutar`
 (ya existente en `routes/estado.ts`).
@@ -728,8 +788,10 @@ personales sensibles.
   - **Estado de generación**: lista de facturas de Aerotermia con su estado
     (`pendiente`/bloqueada por incidencia, `calculado`, `emitido`, `error`),
     nº de recibos, importe, motivo de incidencia/error último, intentos y
-    errores de correo, enlace/descarga de Excel o PDF si aplica, y acceso a la
-    ejecución manual y al **Reintentar envíos fallidos**.
+    errores de correo, enlace/descarga de Excel o PDF si aplica, acceso a la
+    ejecución manual y al **Reintentar envíos fallidos**. En periodos
+    `emitido`/`error` hay además **Reemitir** (§10.6) con motivo y casilla de
+    reenvío de correos; si hay reemisión pendiente se muestra su estado.
 - En `/admin/estado` se añade una sección/tarjeta de **Facturación
   aerotermia** con el resumen (última ejecución, periodos pendientes/emitidos/
   bloqueados, errores recientes, indicador de envío de correos
@@ -748,6 +810,7 @@ personales sensibles.
     `lecturas_desfasadas`, `contador_sin_vecino`)
   - `dashboard_facturacion_recibos_total{outcome}` (`pdf`, `error`,
     `email_enviado`, `email_omitido`, `email_error`)
+  - `dashboard_facturacion_reemisiones_total{outcome}` (`ok`, `error`)
   - `dashboard_facturacion_config_total{action}` (`actualizar`)
   - La tarea `facturacion-aerotermia` queda cubierta por
     `dashboard_tareas_*` (éxito/error/duración/última ejecución).
@@ -779,6 +842,10 @@ personales sensibles.
   `pendiente`/`error` reintentados hasta `max_intentos_email`, `omitido` no se
   reenvía; envío desactivado no llama a SMTP; reintento manual solo reencola
   fallidos.
+- **Reemisión:** recalcula y sustituye recibos/PDFs con snapshot nuevo; un
+  fallo de validación o de Drive deja intacto el periodo anterior; auditoría y
+  estado visible; con `reenviar_email=false` no se toca el historial de envíos;
+  con `true` solo se reencolan elegibles y nunca se duplican ya enviados.
 - **API:** permisos de lectura/edición de configuración, validaciones 400,
   auditoría, listado de periodos, contrato de `/facturas` en modo `nueva`.
 - **Web:** configuración y estado en `/admin/facturacion`, sección en
@@ -844,6 +911,10 @@ Al terminar, en `EdificioElite/docs` (rama y PR propios):
 15. El rollback incluye marcar manualmente `facturaelectrica.facturada = true`
     para lo emitido por el dashboard antes de reactivar n8n, o reactivarlo con
     el envío a vecinos desactivado.
+16. La reemisión manual de un periodo `emitido`/`error` está en el alcance:
+    recalcula con datos vigentes, sustituye recibos y ficheros de Drive de
+    forma atómica (si falla no toca lo anterior), conserva/a reenvía correos
+    según elección explícita del admin y queda auditada (§10.6).
 
 ## 20. Pendientes y trabajo futuro
 
@@ -852,7 +923,5 @@ Al terminar, en `EdificioElite/docs` (rama y PR propios):
   generar. Los cambios de vecino/coeficiente asumidos se documentarán.
 - Validar visualmente el PDF local contra el recibo actual y ajustar la
   plantilla si hace falta.
-- Decidir si se quiere una acción de reemisión manual de un periodo concreto
-  (hoy solo se emiten los pendientes; los `emitido` son inmutables).
 - Retirar las consultas legacy (`FACTURACION_FUENTE_RECIBOS=legacy`) y las
   tablas antiguas cuando R-08 esté estable y n8n retirado.
