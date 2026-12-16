@@ -4,6 +4,26 @@ import express from 'express';
 import adminFacturacionRoutes from '../routes/adminFacturacion';
 import { signToken } from '../lib/jwt';
 
+const scheduler = vi.hoisted(() => ({
+  tarea: {
+    nombre: 'facturacion-aerotermia',
+    expresion: '0 8 * * *',
+    handler: async () => {},
+  },
+  tareas: [] as Array<{
+    nombre: string;
+    expresion: string;
+    handler: () => Promise<void>;
+  }>,
+  ejecutar: vi.fn(),
+}));
+vi.mock('../lib/scheduler', () => ({
+  planificador: {
+    tareas: () => scheduler.tareas,
+    ejecutar: scheduler.ejecutar,
+    estado: () => [],
+  },
+}));
 vi.mock('../db', () => ({ query: vi.fn(), pool: {} }));
 vi.mock('../lib/facturacion/repositorio', () => ({
   cargarConfiguracionFacturacion: vi.fn(),
@@ -12,6 +32,8 @@ vi.mock('../lib/facturacion/repositorio', () => ({
   obtenerDetalleFacturacion: vi.fn(),
   obtenerResumenFacturacion: vi.fn(),
   listarIncidenciasFacturacion: vi.fn(),
+  reintentarEnviosPeriodo: vi.fn(),
+  solicitarReemisionPeriodo: vi.fn(),
 }));
 vi.mock('../lib/auditoria', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/auditoria')>();
@@ -31,6 +53,8 @@ import {
   listarEstadoFacturacion,
   obtenerDetalleFacturacion,
   obtenerResumenFacturacion,
+  reintentarEnviosPeriodo,
+  solicitarReemisionPeriodo,
 } from '../lib/facturacion/repositorio';
 import type { ParametrosFacturacion } from '../lib/facturacion/tipos';
 
@@ -41,6 +65,8 @@ const guardarConfigMock = guardarConfiguracionFacturacion as ReturnType<typeof v
 const listarEstadoMock = listarEstadoFacturacion as ReturnType<typeof vi.fn>;
 const obtenerDetalleMock = obtenerDetalleFacturacion as ReturnType<typeof vi.fn>;
 const obtenerResumenMock = obtenerResumenFacturacion as ReturnType<typeof vi.fn>;
+const reintentarEnviosMock = reintentarEnviosPeriodo as ReturnType<typeof vi.fn>;
+const solicitarReemisionMock = solicitarReemisionPeriodo as ReturnType<typeof vi.fn>;
 const loggerMock = logger as unknown as {
   info: ReturnType<typeof vi.fn>;
   warn: ReturnType<typeof vi.fn>;
@@ -223,11 +249,15 @@ function llamadasLogger(): string {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  scheduler.tareas = [scheduler.tarea];
+  scheduler.ejecutar.mockResolvedValue(undefined);
   registrarAuditoriaMock.mockResolvedValue(undefined);
   cargarConfigMock.mockResolvedValue({ ...CONFIG });
   guardarConfigMock.mockImplementation(async (valores: ParametrosFacturacion) => valores);
   listarEstadoMock.mockResolvedValue([]);
   obtenerDetalleMock.mockResolvedValue(null);
+  reintentarEnviosMock.mockResolvedValue('ok');
+  solicitarReemisionMock.mockResolvedValue('ok');
   obtenerResumenMock.mockResolvedValue({
     totalFacturas: 0,
     pendientes: 0,
@@ -308,19 +338,60 @@ describe('PUT /api/admin/facturacion/config', () => {
     expect(guardarConfigMock).not.toHaveBeenCalled();
   });
 
-  it('rechaza envioEmailActivo=true en la fase 2 sin guardar', async () => {
+  it('permite activar envioEmailActivo y audita el cambio', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [LINEA_ELECTRICIDAD] });
+    const actualizada = { ...CONFIG, envioEmailActivo: true };
+    guardarConfigMock.mockResolvedValueOnce(actualizada);
     const antes = await contadorConfigActualizar();
+
     const res = await request(app())
       .put('/api/admin/facturacion/config')
       .set('Authorization', `Bearer ${tokenAdmin}`)
-      .send({ ...CONFIG, envioEmailActivo: true });
+      .send(actualizada);
 
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: 'El envío de correos se habilita en la fase 3' });
-    expect(mockQuery).not.toHaveBeenCalled();
-    expect(guardarConfigMock).not.toHaveBeenCalled();
-    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
-    expect(await contadorConfigActualizar()).toBe(antes);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(actualizada);
+    expect(guardarConfigMock).toHaveBeenCalledWith(actualizada, 1);
+    expect(registrarAuditoriaMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'facturacion.config',
+        entityType: 'facturacion',
+        entityId: 1,
+        details: {
+          before: { envioEmailActivo: false },
+          after: { envioEmailActivo: true },
+          changed: ['envioEmailActivo'],
+        },
+      }),
+    );
+    expect(await contadorConfigActualizar()).toBe(antes + 1);
+  });
+
+  it('permite desactivar envioEmailActivo y audita el cambio', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [LINEA_ELECTRICIDAD] });
+    cargarConfigMock.mockResolvedValueOnce({ ...CONFIG, envioEmailActivo: true });
+    const actualizada = { ...CONFIG, envioEmailActivo: false };
+    guardarConfigMock.mockResolvedValueOnce(actualizada);
+
+    const res = await request(app())
+      .put('/api/admin/facturacion/config')
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send(actualizada);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(actualizada);
+    expect(registrarAuditoriaMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'facturacion.config',
+        details: {
+          before: { envioEmailActivo: true },
+          after: { envioEmailActivo: false },
+          changed: ['envioEmailActivo'],
+        },
+      }),
+    );
   });
 
   it('valida los parámetros con validarParametrosFacturacion', async () => {
@@ -606,6 +677,313 @@ describe('GET /api/admin/facturacion/resumen', () => {
       .set('Authorization', `Bearer ${tokenAdmin}`);
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ error: 'Error interno del servidor' });
+    expect(loggerMock.error).toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/admin/facturacion/periodos/:id/reintentar-envios', () => {
+  const ruta = `/api/admin/facturacion/periodos/${UUID_VALIDO}/reintentar-envios`;
+
+  it('exige token y rechaza a directiva y usuario', async () => {
+    expect((await request(app()).post(ruta)).status).toBe(401);
+
+    const resDirectiva = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenDirectiva}`);
+    expect(resDirectiva.status).toBe(403);
+
+    const resUsuario = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenUsuario}`);
+    expect(resUsuario.status).toBe(403);
+
+    expect(cargarConfigMock).not.toHaveBeenCalled();
+    expect(reintentarEnviosMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 404 si el id no es un UUID sin consultar la base', async () => {
+    const res = await request(app())
+      .post('/api/admin/facturacion/periodos/no-es-uuid/reintentar-envios')
+      .set('Authorization', `Bearer ${tokenAdmin}`);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'Periodo no encontrado' });
+    expect(cargarConfigMock).not.toHaveBeenCalled();
+    expect(reintentarEnviosMock).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 409 claro si el envío de correos está desactivado', async () => {
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`);
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      error: 'El envío de correos está desactivado en la configuración',
+    });
+    expect(reintentarEnviosMock).not.toHaveBeenCalled();
+    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 404 si el periodo no existe', async () => {
+    cargarConfigMock.mockResolvedValueOnce({ ...CONFIG, envioEmailActivo: true });
+    reintentarEnviosMock.mockResolvedValueOnce('no_encontrado');
+
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'Periodo no encontrado' });
+    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 409 si no hay correos pendientes o con error', async () => {
+    cargarConfigMock.mockResolvedValueOnce({ ...CONFIG, envioEmailActivo: true });
+    reintentarEnviosMock.mockResolvedValueOnce('sin_correos');
+
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`);
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      error: 'No hay correos pendientes o con error para reintentar',
+    });
+    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('audita, encola la tarea y responde 202 cuando el reintento es válido', async () => {
+    cargarConfigMock.mockResolvedValueOnce({ ...CONFIG, envioEmailActivo: true });
+
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`);
+
+    expect(res.status).toBe(202);
+    expect(res.body).toMatchObject({
+      status: 'encolada',
+      nombre: 'facturacion-aerotermia',
+    });
+    expect(res.body.mensaje).toContain('próxima ejecución');
+    expect(reintentarEnviosMock).toHaveBeenCalledWith(UUID_VALIDO);
+    expect(registrarAuditoriaMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'facturacion.reintentar_envios',
+        entityType: 'facturacion',
+        entityId: UUID_VALIDO,
+      }),
+    );
+    expect(scheduler.ejecutar).toHaveBeenCalledWith(scheduler.tarea);
+    expect(loggerMock.info).toHaveBeenCalled();
+  });
+
+  it('responde 202 pendiente de ejecución manual si la tarea no está registrada', async () => {
+    scheduler.tareas = [];
+    cargarConfigMock.mockResolvedValueOnce({ ...CONFIG, envioEmailActivo: true });
+
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`);
+
+    expect(res.status).toBe(202);
+    expect(res.body).toMatchObject({
+      status: 'pendiente',
+      nombre: 'facturacion-aerotermia',
+    });
+    expect(res.body.mensaje).toContain('/admin/estado');
+    expect(registrarAuditoriaMock).toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 500 controlado si falla el repositorio', async () => {
+    cargarConfigMock.mockResolvedValueOnce({ ...CONFIG, envioEmailActivo: true });
+    reintentarEnviosMock.mockRejectedValueOnce(new Error('db down'));
+
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`);
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Error interno del servidor' });
+    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+    expect(loggerMock.error).toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/admin/facturacion/periodos/:id/reemitir', () => {
+  const ruta = `/api/admin/facturacion/periodos/${UUID_VALIDO}/reemitir`;
+
+  it('exige token y rechaza a directiva y usuario', async () => {
+    expect((await request(app()).post(ruta).send({})).status).toBe(401);
+
+    const resDirectiva = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenDirectiva}`)
+      .send({});
+    expect(resDirectiva.status).toBe(403);
+
+    const resUsuario = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenUsuario}`)
+      .send({});
+    expect(resUsuario.status).toBe(403);
+
+    expect(solicitarReemisionMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 404 si el id no es un UUID sin llamar al repositorio', async () => {
+    const res = await request(app())
+      .post('/api/admin/facturacion/periodos/no-es-uuid/reemitir')
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({ motivo: 'x' });
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'Periodo no encontrado' });
+    expect(solicitarReemisionMock).not.toHaveBeenCalled();
+  });
+
+  it('valida el body: motivo y reenviar_email', async () => {
+    const casos: unknown[] = [
+      { reenviar_email: 'true' },
+      { reenviar_email: 1 },
+      { motivo: 123 },
+      { motivo: 'x'.repeat(501) },
+      ['no-es-objeto'],
+    ];
+
+    for (const body of casos) {
+      const res = await request(app())
+        .post(ruta)
+        .set('Authorization', `Bearer ${tokenAdmin}`)
+        .send(body as object);
+      expect(res.status).toBe(400);
+      expect(typeof res.body.error).toBe('string');
+    }
+    expect(solicitarReemisionMock).not.toHaveBeenCalled();
+    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 404 si el periodo no existe', async () => {
+    solicitarReemisionMock.mockResolvedValueOnce('no_encontrado');
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({});
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'Periodo no encontrado' });
+    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 409 si el estado no permite reemisión', async () => {
+    solicitarReemisionMock.mockResolvedValueOnce('estado_invalido');
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({});
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/emitido o con error/i);
+    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 409 si ya hay una reemisión pendiente', async () => {
+    solicitarReemisionMock.mockResolvedValueOnce('pendiente');
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({});
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/reemisión pendiente/i);
+    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('audita, encola y responde 202 con motivo recortado y reenviar_email', async () => {
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({ motivo: '  Error en el importe  ', reenviar_email: true });
+
+    expect(res.status).toBe(202);
+    expect(res.body).toMatchObject({
+      status: 'encolada',
+      nombre: 'facturacion-aerotermia',
+    });
+    expect(res.body.mensaje).toContain('próxima ejecución');
+    expect(solicitarReemisionMock).toHaveBeenCalledWith(
+      UUID_VALIDO,
+      'Error en el importe',
+      true,
+    );
+    expect(registrarAuditoriaMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'facturacion.reemitir',
+        entityType: 'facturacion',
+        entityId: UUID_VALIDO,
+        details: { motivo: 'Error en el importe', reenviar_email: true },
+      }),
+    );
+    expect(scheduler.ejecutar).toHaveBeenCalledWith(scheduler.tarea);
+    expect(loggerMock.info).toHaveBeenCalled();
+  });
+
+  it('aplica valores por defecto y normaliza motivo vacío a null', async () => {
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({ motivo: '   ' });
+
+    expect(res.status).toBe(202);
+    expect(solicitarReemisionMock).toHaveBeenCalledWith(UUID_VALIDO, null, false);
+    expect(registrarAuditoriaMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'facturacion.reemitir',
+        details: { motivo: null, reenviar_email: false },
+      }),
+    );
+  });
+
+  it('responde 202 pendiente de ejecución manual si la tarea no está registrada', async () => {
+    scheduler.tareas = [];
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({});
+
+    expect(res.status).toBe(202);
+    expect(res.body).toMatchObject({
+      status: 'pendiente',
+      nombre: 'facturacion-aerotermia',
+    });
+    expect(res.body.mensaje).toContain('/admin/estado');
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 500 controlado si falla el repositorio', async () => {
+    solicitarReemisionMock.mockRejectedValueOnce(new Error('db down'));
+    const res = await request(app())
+      .post(ruta)
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({});
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Error interno del servidor' });
+    expect(registrarAuditoriaMock).not.toHaveBeenCalled();
+    expect(scheduler.ejecutar).not.toHaveBeenCalled();
     expect(loggerMock.error).toHaveBeenCalled();
   });
 });

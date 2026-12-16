@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import Icon from '../components/Icon';
+import { canManage } from '../lib/roles';
 import { useAuthStore } from '../store/auth';
 
 type EstadoFacturacion = 'pendiente' | 'calculado' | 'emitido' | 'error';
@@ -182,6 +183,11 @@ function mensajeError(err: unknown, porDefecto: string): string {
   return err instanceof Error && err.message ? err.message : porDefecto;
 }
 
+/** El motivo `enviado por n8n` es informativo, no un error de envío. */
+function esMotivoN8n(valor: string | null | undefined): boolean {
+  return typeof valor === 'string' && valor.trim().toLowerCase() === 'enviado por n8n';
+}
+
 function fecha(iso: string | null | undefined): string {
   if (!iso) return '—';
   const [anio, mes, dia] = iso.slice(0, 10).split('-');
@@ -284,7 +290,7 @@ export default function AdminFacturacionPage() {
   const rol = useAuthStore((s) => s.user?.role);
   // La API reserva las escrituras a `admin`: sin rol (tests, primer render)
   // se mantienen los controles. Directiva solo consulta.
-  const soloLectura = rol === 'directiva';
+  const soloLectura = rol !== undefined && !canManage(rol);
 
   const [config, setConfig] = useState<ConfiguracionFacturacion | null>(null);
   const [formulario, setFormulario] = useState<FormularioConfiguracion | null>(null);
@@ -296,6 +302,14 @@ export default function AdminFacturacionPage() {
   const [periodos, setPeriodos] = useState<PeriodoFacturacion[]>([]);
   const [errorPeriodos, setErrorPeriodos] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
+
+  const [errorAccion, setErrorAccion] = useState<string | null>(null);
+  const [avisoAccion, setAvisoAccion] = useState<string | null>(null);
+  const [accionEnCurso, setAccionEnCurso] = useState<string | null>(null);
+
+  const [reemisionPeriodo, setReemisionPeriodo] = useState<PeriodoFacturacion | null>(null);
+  const [motivoReemision, setMotivoReemision] = useState('');
+  const [reenviarReemision, setReenviarReemision] = useState(false);
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -333,6 +347,83 @@ export default function AdminFacturacionPage() {
     cargar();
   }, [cargar]);
 
+  useEffect(() => {
+    if (!reemisionPeriodo) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setReemisionPeriodo(null);
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [reemisionPeriodo]);
+
+  const abrirReemision = (periodo: PeriodoFacturacion) => {
+    setErrorAccion(null);
+    setAvisoAccion(null);
+    setMotivoReemision('');
+    setReenviarReemision(false);
+    setReemisionPeriodo(periodo);
+  };
+
+  const confirmarReemision = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!reemisionPeriodo?.periodoId) return;
+
+    const periodoId = reemisionPeriodo.periodoId;
+    setErrorAccion(null);
+    setAvisoAccion(null);
+    setAccionEnCurso(periodoId);
+    try {
+      const respuesta = await apiFetch<{ status?: string; mensaje?: string }>(
+        `/admin/facturacion/periodos/${periodoId}/reemitir`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            motivo: motivoReemision.trim() || null,
+            reenviar_email: reenviarReemision,
+          }),
+        },
+      );
+      setReemisionPeriodo(null);
+      setAvisoAccion(
+        respuesta?.mensaje ??
+          'Reemisión solicitada. Si ya hay una ejecución en curso, se procesará en la próxima ejecución.',
+      );
+      await cargar();
+    } catch (err) {
+      setErrorAccion(
+        mensajeError(err, 'No se pudo solicitar la reemisión del periodo.'),
+      );
+    } finally {
+      setAccionEnCurso(null);
+    }
+  };
+
+  const reintentarEnvios = async (periodo: PeriodoFacturacion) => {
+    if (!periodo.periodoId) return;
+
+    const periodoId = periodo.periodoId;
+    setErrorAccion(null);
+    setAvisoAccion(null);
+    setAccionEnCurso(periodoId);
+    try {
+      const respuesta = await apiFetch<{ status?: string; mensaje?: string }>(
+        `/admin/facturacion/periodos/${periodoId}/reintentar-envios`,
+        { method: 'POST' },
+      );
+      setAvisoAccion(
+        respuesta?.mensaje ??
+          'Reintento de envíos encolado. Si ya hay una ejecución en curso, se procesará en la próxima ejecución.',
+      );
+      await cargar();
+    } catch (err) {
+      setErrorAccion(
+        mensajeError(err, 'No se pudieron reintentar los envíos del periodo.'),
+      );
+    } finally {
+      setAccionEnCurso(null);
+    }
+  };
+
   const guardar = async (e: FormEvent) => {
     e.preventDefault();
     if (!formulario) return;
@@ -368,6 +459,8 @@ export default function AdminFacturacionPage() {
       setGuardando(false);
     }
   };
+
+  const envioActivo = config?.envioEmailActivo === true;
 
   if (cargando) {
     return (
@@ -580,19 +673,39 @@ export default function AdminFacturacionPage() {
                 </Campo>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 text-sm text-cocoa/70">
-                <span className="text-xs font-semibold uppercase tracking-wider text-cocoa/40">
-                  Envío de correos
-                </span>
-                <span
-                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream"
-                  style={{ background: 'var(--soft)' }}
-                >
-                  Desactivado
-                </span>
-                <span className="text-xs text-cocoa/50">
-                  El interruptor de envío de correos se habilitará en la fase 3.
-                </span>
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-3 text-sm text-cocoa/70">
+                  <label
+                    htmlFor="fact-envio-email"
+                    className="text-xs font-semibold uppercase tracking-wider text-cocoa/40"
+                  >
+                    Envío de correos
+                  </label>
+                  <input
+                    id="fact-envio-email"
+                    type="checkbox"
+                    checked={formulario.envioEmailActivo}
+                    onChange={(e) =>
+                      setFormulario({
+                        ...formulario,
+                        envioEmailActivo: e.target.checked,
+                      })
+                    }
+                    disabled={soloLectura}
+                    className="w-4 h-4 rounded accent-[var(--accent)]"
+                  />
+                  <span
+                    className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold text-cream"
+                    style={{ background: envioActivo ? 'var(--sage)' : 'var(--soft)' }}
+                  >
+                    {envioActivo ? 'Activado' : 'Desactivado'}
+                  </span>
+                </div>
+                <p className="text-xs text-cocoa/60" role="note">
+                  {envioActivo
+                    ? 'Envío de correos activado: los recibos y el resumen de administración se enviarán por correo.'
+                    : 'Envío de correos desactivado: no se enviarán correos automáticamente.'}
+                </p>
               </div>
 
               {!soloLectura && (
@@ -625,6 +738,27 @@ export default function AdminFacturacionPage() {
             )}
           </div>
 
+          {errorAccion && !reemisionPeriodo && (
+            <div
+              role="alert"
+              className="mb-4 px-4 py-3 rounded-xl text-sm flex items-center gap-2"
+              style={{ background: 'rgba(163,64,42,.08)', color: '#a3402a' }}
+            >
+              <Icon name="alertTriangle" size={14} />
+              {errorAccion}
+            </div>
+          )}
+          {avisoAccion && (
+            <div
+              role="status"
+              className="mb-4 px-4 py-3 rounded-xl text-sm flex items-center gap-2"
+              style={{ background: 'rgba(90,120,90,.10)', color: 'var(--sage)' }}
+            >
+              <Icon name="check" size={14} />
+              {avisoAccion}
+            </div>
+          )}
+
           {errorPeriodos ? (
             <div
               role="alert"
@@ -656,14 +790,31 @@ export default function AdminFacturacionPage() {
                     <th scope="col">Recibos</th>
                     <th scope="col">Incidencia / Error</th>
                     <th scope="col">Correo</th>
+                    <th scope="col">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
                   {periodos.map((periodo) => {
+                    const adminErrorEsN8n = esMotivoN8n(periodo.adminEmailError);
+                    const adminErrorVisible =
+                      periodo.adminEmailError && !adminErrorEsN8n
+                        ? periodo.adminEmailError
+                        : null;
                     const correoConError =
                       periodo.adminEmailEstado === 'error' ||
                       periodo.recibosEmailError > 0 ||
-                      Boolean(periodo.adminEmailError);
+                      Boolean(adminErrorVisible);
+                    const puedeReemitir =
+                      !soloLectura &&
+                      Boolean(periodo.periodoId) &&
+                      (periodo.estado === 'emitido' || periodo.estado === 'error') &&
+                      !periodo.reemisionPendiente;
+                    const puedeReintentar =
+                      !soloLectura &&
+                      Boolean(periodo.periodoId) &&
+                      (periodo.adminEmailEstado === 'error' ||
+                        periodo.recibosEmailError > 0);
+                    const ocupado = accionEnCurso === periodo.periodoId;
                     return (
                       <tr key={periodo.facturaSuministroId}>
                         <td className="text-sm font-semibold text-cocoa font-mono">
@@ -707,9 +858,17 @@ export default function AdminFacturacionPage() {
                               </span>
                             )}
                           </div>
+                          {adminErrorEsN8n && (
+                            <span
+                              data-testid="admin-email-motivo-neutral"
+                              className="block mt-1 text-cocoa/60"
+                            >
+                              {periodo.adminEmailError}
+                            </span>
+                          )}
                           {correoConError && (
                             <span className="block mt-1" style={{ color: '#a3402a' }}>
-                              {periodo.adminEmailError ?? 'Error al enviar el correo'}
+                              {adminErrorVisible ?? 'Error al enviar el correo'}
                             </span>
                           )}
                           {periodo.recibosEmailError > 0 && (
@@ -734,6 +893,47 @@ export default function AdminFacturacionPage() {
                             </span>
                           )}
                         </td>
+                        <td className="text-xs text-cocoa/60">
+                          {periodo.reemisionPendiente && (
+                            <span
+                              className="block text-[11px] font-semibold"
+                              style={{ color: 'var(--accent)' }}
+                            >
+                              Reemisión pendiente
+                            </span>
+                          )}
+                          {periodo.reemisionError && (
+                            <span className="block" style={{ color: '#a3402a' }}>
+                              Error de reemisión: {periodo.reemisionError}
+                            </span>
+                          )}
+                          {(puedeReemitir || puedeReintentar) && (
+                            <div className="flex flex-wrap gap-2 mt-1.5">
+                              {puedeReemitir && (
+                                <button
+                                  type="button"
+                                  onClick={() => abrirReemision(periodo)}
+                                  disabled={ocupado}
+                                  aria-label={`Reemitir ${periodo.numeroFactura}`}
+                                  className="btn btn-ghost text-xs"
+                                >
+                                  Reemitir
+                                </button>
+                              )}
+                              {puedeReintentar && (
+                                <button
+                                  type="button"
+                                  onClick={() => reintentarEnvios(periodo)}
+                                  disabled={ocupado}
+                                  aria-label={`Reintentar envíos fallidos ${periodo.numeroFactura}`}
+                                  className="btn btn-ghost text-xs"
+                                >
+                                  Reintentar envíos fallidos
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -742,6 +942,109 @@ export default function AdminFacturacionPage() {
             </div>
           )}
         </section>
+
+        {reemisionPeriodo && (
+          <div
+            className="modal-backdrop"
+            onClick={() => setReemisionPeriodo(null)}
+          >
+            <div
+              className="modal-panel w-[460px] max-w-[90vw] p-6"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="reemision-titulo"
+            >
+              <div className="flex items-center justify-between mb-4">
+                <h2 id="reemision-titulo" className="eyebrow">
+                  Reemitir periodo
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setReemisionPeriodo(null)}
+                  aria-label="Cerrar"
+                  className="btn btn-ghost p-2 text-cocoa/40 hover:text-cocoa"
+                >
+                  <Icon name="x" size={16} />
+                </button>
+              </div>
+
+              <p className="text-sm text-cocoa/70 mb-4">
+                Se recalculará el periodo {reemisionPeriodo.numeroFactura} con la
+                configuración vigente y se generarán recibos corregidos.
+              </p>
+
+              {errorAccion && (
+                <div
+                  role="alert"
+                  className="mb-4 px-4 py-3 rounded-xl text-sm flex items-center gap-2"
+                  style={{ background: 'rgba(163,64,42,.08)', color: '#a3402a' }}
+                >
+                  <Icon name="alertTriangle" size={14} />
+                  {errorAccion}
+                </div>
+              )}
+
+              <form onSubmit={confirmarReemision} className="flex flex-col gap-4">
+                <div>
+                  <label
+                    htmlFor="reemision-motivo"
+                    className="block text-xs font-semibold uppercase tracking-wider text-cocoa/40 mb-1.5"
+                  >
+                    Motivo (opcional)
+                  </label>
+                  <textarea
+                    id="reemision-motivo"
+                    value={motivoReemision}
+                    onChange={(e) => setMotivoReemision(e.target.value)}
+                    maxLength={500}
+                    rows={3}
+                    className="input-card w-full"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-sm text-cocoa/70">
+                  <input
+                    type="checkbox"
+                    checked={reenviarReemision}
+                    onChange={(e) => setReenviarReemision(e.target.checked)}
+                    className="w-4 h-4 rounded accent-[var(--accent)]"
+                  />
+                  Reenviar correos corregidos
+                </label>
+
+                {reenviarReemision && reemisionPeriodo.enviado_por_n8n && (
+                  <p
+                    role="note"
+                    className="px-4 py-3 rounded-xl text-sm"
+                    style={{ background: 'rgba(180,130,50,.12)', color: 'var(--cocoa)' }}
+                  >
+                    Este periodo lo envió n8n; se mandará un recibo corregido.
+                  </p>
+                )}
+
+                <div className="flex justify-end gap-3 mt-1">
+                  <button
+                    type="button"
+                    onClick={() => setReemisionPeriodo(null)}
+                    disabled={Boolean(accionEnCurso)}
+                    className="btn btn-ghost"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={Boolean(accionEnCurso)}
+                    className="btn btn-primary"
+                  >
+                    <Icon name="check" size={14} />
+                    {accionEnCurso ? 'Enviando…' : 'Confirmar reemisión'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

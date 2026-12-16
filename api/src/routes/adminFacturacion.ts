@@ -13,11 +13,58 @@ import {
   listarEstadoFacturacion,
   obtenerDetalleFacturacion,
   obtenerResumenFacturacion,
+  reintentarEnviosPeriodo,
+  solicitarReemisionPeriodo,
   type EstadoFacturacionAdmin,
 } from '../lib/facturacion/repositorio';
+import { planificador } from '../lib/scheduler';
 import type { ParametrosFacturacion } from '../lib/facturacion/tipos';
 
 const router = Router();
+
+const NOMBRE_TAREA_FACTURACION = 'facturacion-aerotermia';
+const MOTIVO_REEMISION_MAX = 500;
+
+interface ResultadoEncolado {
+  status: 'encolada' | 'pendiente';
+  nombre: string;
+  mensaje: string;
+}
+
+/**
+ * Encola la tarea de facturación si el planificador la tiene registrada.
+ * Si no está registrada (planificador desactivado), devuelve `pendiente`
+ * para que la UI indique que debe ejecutarse manualmente desde `/admin/estado`.
+ * No espera a que termine la tarea: si el lock está ocupado, el planificador
+ * la omite y quedará para la próxima ejecución programada.
+ */
+function encolarFacturacion(): ResultadoEncolado {
+  const tarea = planificador
+    .tareas()
+    .find((t) => t.nombre === NOMBRE_TAREA_FACTURACION);
+  if (!tarea) {
+    return {
+      status: 'pendiente',
+      nombre: NOMBRE_TAREA_FACTURACION,
+      mensaje:
+        'La tarea facturacion-aerotermia no está registrada en el planificador; ejecútala manualmente desde /admin/estado cuando esté disponible.',
+    };
+  }
+
+  void planificador.ejecutar(tarea).catch((err) => {
+    logger.error(
+      { err, job: tarea.nombre },
+      'Tarea de facturación manual fallida',
+    );
+  });
+
+  return {
+    status: 'encolada',
+    nombre: tarea.nombre,
+    mensaje:
+      'Tarea encolada; si ya hay una ejecución en curso, se procesará en la próxima ejecución.',
+  };
+}
 
 const ESTADOS_FACTURACION: ReadonlyArray<EstadoFacturacionAdmin> = [
   'pendiente',
@@ -126,12 +173,6 @@ router.put(
       }
 
       const valores = validacion.valores;
-      if (valores.envioEmailActivo) {
-        res
-          .status(400)
-          .json({ error: 'El envío de correos se habilita en la fase 3' });
-        return;
-      }
 
       const lineaRes = await query(
         'SELECT id, tipo FROM lineas_suministro WHERE id = $1',
@@ -282,6 +323,196 @@ router.get(
       res.json(resumen);
     } catch (err) {
       logger.error({ err }, 'Admin facturación resumen error');
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  },
+);
+
+router.post(
+  '/admin/facturacion/periodos/:id/reintentar-envios',
+  authMiddleware,
+  requireAdmin,
+  rateLimit(30, 60 * 1000),
+  async (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    try {
+      if (!UUID_RE.test(id)) {
+        res.status(404).json({ error: 'Periodo no encontrado' });
+        return;
+      }
+
+      const parametros = await cargarConfiguracionFacturacion();
+      if (!parametros.envioEmailActivo) {
+        res.status(409).json({
+          error: 'El envío de correos está desactivado en la configuración',
+        });
+        return;
+      }
+
+      const resultado = await reintentarEnviosPeriodo(id);
+      if (resultado === 'no_encontrado') {
+        res.status(404).json({ error: 'Periodo no encontrado' });
+        return;
+      }
+      if (resultado === 'sin_correos') {
+        res.status(409).json({
+          error: 'No hay correos pendientes o con error para reintentar',
+        });
+        return;
+      }
+
+      await registrarAuditoria(req, {
+        action: 'facturacion.reintentar_envios',
+        entityType: 'facturacion',
+        entityId: id,
+        details: null,
+      });
+
+      const encolado = encolarFacturacion();
+      logger.info(
+        {
+          actorId: req.user?.userId ?? null,
+          role: req.user?.role ?? null,
+          periodo: id,
+          resultado: 'reintentar_envios',
+          encolado: encolado.status,
+        },
+        'Admin facturación reintentar envíos',
+      );
+
+      res.status(202).json(encolado);
+    } catch (err) {
+      logger.error(
+        {
+          err,
+          actorId: req.user?.userId ?? null,
+          role: req.user?.role ?? null,
+          periodo: id,
+          resultado: 'error',
+        },
+        'Admin facturación reintentar envíos error',
+      );
+      res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  },
+);
+
+interface BodyReemision {
+  motivo: string | null;
+  reenviarEmail: boolean;
+}
+
+type ValidacionBodyReemision =
+  | { ok: true; valores: BodyReemision }
+  | { ok: false; error: string };
+
+function validarBodyReemision(body: unknown): ValidacionBodyReemision {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return { ok: false, error: 'El cuerpo de la petición debe ser un objeto' };
+  }
+  const datos = body as Record<string, unknown>;
+
+  let motivo: string | null = null;
+  if (datos.motivo !== undefined && datos.motivo !== null) {
+    if (typeof datos.motivo !== 'string') {
+      return { ok: false, error: 'motivo debe ser una cadena de texto' };
+    }
+    const recortado = datos.motivo.trim();
+    if (recortado.length > MOTIVO_REEMISION_MAX) {
+      return {
+        ok: false,
+        error: `motivo no puede superar los ${MOTIVO_REEMISION_MAX} caracteres`,
+      };
+    }
+    motivo = recortado.length > 0 ? recortado : null;
+  }
+
+  let reenviarEmail = false;
+  if (datos.reenviar_email !== undefined) {
+    if (typeof datos.reenviar_email !== 'boolean') {
+      return { ok: false, error: 'reenviar_email debe ser booleano' };
+    }
+    reenviarEmail = datos.reenviar_email;
+  }
+
+  return { ok: true, valores: { motivo, reenviarEmail } };
+}
+
+router.post(
+  '/admin/facturacion/periodos/:id/reemitir',
+  authMiddleware,
+  requireAdmin,
+  rateLimit(30, 60 * 1000),
+  async (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    try {
+      if (!UUID_RE.test(id)) {
+        res.status(404).json({ error: 'Periodo no encontrado' });
+        return;
+      }
+
+      const validacion = validarBodyReemision(req.body ?? {});
+      if (!validacion.ok) {
+        res.status(400).json({ error: validacion.error });
+        return;
+      }
+
+      const { motivo, reenviarEmail } = validacion.valores;
+      const resultado = await solicitarReemisionPeriodo(
+        id,
+        motivo,
+        reenviarEmail,
+      );
+      if (resultado === 'no_encontrado') {
+        res.status(404).json({ error: 'Periodo no encontrado' });
+        return;
+      }
+      if (resultado === 'estado_invalido') {
+        res.status(409).json({
+          error: 'Solo se puede reemitir un periodo emitido o con error',
+        });
+        return;
+      }
+      if (resultado === 'pendiente') {
+        res.status(409).json({
+          error: 'Ya hay una reemisión pendiente para este periodo',
+        });
+        return;
+      }
+
+      await registrarAuditoria(req, {
+        action: 'facturacion.reemitir',
+        entityType: 'facturacion',
+        entityId: id,
+        details: { motivo, reenviar_email: reenviarEmail },
+      });
+
+      const encolado = encolarFacturacion();
+      logger.info(
+        {
+          actorId: req.user?.userId ?? null,
+          role: req.user?.role ?? null,
+          periodo: id,
+          motivo,
+          reenviarEmail,
+          resultado: 'reemision_solicitada',
+          encolado: encolado.status,
+        },
+        'Admin facturación reemisión solicitada',
+      );
+
+      res.status(202).json({ ...encolado, motivo, reenviar_email: reenviarEmail });
+    } catch (err) {
+      logger.error(
+        {
+          err,
+          actorId: req.user?.userId ?? null,
+          role: req.user?.role ?? null,
+          periodo: id,
+          resultado: 'error',
+        },
+        'Admin facturación reemisión error',
+      );
       res.status(500).json({ error: 'Error interno del servidor' });
     }
   },
