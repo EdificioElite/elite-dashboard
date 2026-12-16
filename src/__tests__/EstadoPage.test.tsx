@@ -204,7 +204,9 @@ describe('EstadoPage', () => {
     expect(within(seccion).getByText('22')).toBeInTheDocument();
     expect(within(seccion).getByText('Errores')).toBeInTheDocument();
     expect(within(seccion).getByText('55')).toBeInTheDocument();
-    expect(within(seccion).getByText(/envío de correos activado/i)).toBeInTheDocument();
+    const indicadorActivo = within(seccion).getByText(/envío de correos activado/i);
+    expect(indicadorActivo).toBeInTheDocument();
+    expect(indicadorActivo.style.background).toBe('var(--sage)');
 
     const enlace = within(seccion).getByRole('link', { name: /ver facturación/i });
     expect(enlace).toHaveAttribute('href', '/admin/facturacion');
@@ -221,9 +223,10 @@ describe('EstadoPage', () => {
     render(<MemoryRouter><EstadoPage /></MemoryRouter>);
 
     const seccion = await screen.findByRole('region', { name: /facturación aerotermia/i });
-    await waitFor(() =>
-      expect(within(seccion).getByText(/envío de correos desactivado/i)).toBeInTheDocument(),
+    const indicador = await waitFor(() =>
+      within(seccion).getByText(/envío de correos desactivado/i),
     );
+    expect(indicador.style.background).toBe('var(--calor)');
   });
 
   it('sigue funcionando si falla el resumen de facturación', async () => {

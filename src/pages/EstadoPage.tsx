@@ -352,7 +352,7 @@ export default function EstadoPage() {
                   <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
                     <span
                       className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold text-cream"
-                      style={{ background: resumenFacturacion.envioEmailActivo ? 'var(--sage)' : 'var(--soft)' }}
+                      style={{ background: resumenFacturacion.envioEmailActivo ? 'var(--sage)' : 'var(--calor)' }}
                     >
                       <Icon name="mail" size={12} className="text-cream" />
                       Envío de correos {resumenFacturacion.envioEmailActivo ? 'activado' : 'desactivado'}
