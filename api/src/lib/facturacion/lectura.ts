@@ -28,7 +28,7 @@ export interface FacturaAdmin extends FacturaApi {
   piso: string;
 }
 
-export type FacturaVecinoAdmin = Omit<FacturaAdmin, 'tiene_pdf'>;
+export type FacturaVecinoAdmin = Omit<FacturaApi, 'tiene_pdf'>;
 
 export interface FacturaDetalleAdmin {
   piso: string;
@@ -58,7 +58,7 @@ export interface CopFila {
 
 interface FilaFacturaApiDb {
   id_factura: string;
-  periodo: string;
+  periodo: string | Date;
   importe_total: number | null;
   importe_fijo: number | null;
   kwh_calor: number | null;
@@ -69,8 +69,8 @@ interface FilaFacturaApiDb {
   importe_frio: number | null;
   importe_variable_acs: number | null;
   importe_acs: number | null;
-  fecha_factura_inicio: string;
-  fecha_factura_fin: string;
+  fecha_factura_inicio: string | Date;
+  fecha_factura_fin: string | Date;
   tiene_pdf: boolean;
 }
 
@@ -78,11 +78,11 @@ interface FilaFacturaAdminDb extends FilaFacturaApiDb {
   piso: string;
 }
 
-type FilaFacturaVecinoAdminDb = Omit<FilaFacturaAdminDb, 'tiene_pdf'>;
+type FilaFacturaVecinoAdminDb = Omit<FilaFacturaApiDb, 'tiene_pdf'>;
 
 interface FilaDetalleAdminDb {
   piso: string;
-  periodo: string;
+  periodo: string | Date;
   kwh_calor: number | null;
   kwh_frio: number | null;
   kwh_acs: number | null;
@@ -92,8 +92,8 @@ interface FilaDetalleAdminDb {
   importe_frio: number | null;
   importe_variable_acs: number | null;
   importe_acs: number | null;
-  fecha_factura_inicio: string;
-  fecha_factura_fin: string;
+  fecha_factura_inicio: string | Date;
+  fecha_factura_fin: string | Date;
 }
 
 interface FilaDescargaDb {
@@ -121,10 +121,20 @@ function numeroONull(valor: number | null | undefined): number | null {
   return typeof valor === 'number' ? valor : Number(valor);
 }
 
+/**
+ * Las fechas de `facturacion_periodos` son DATE; el SQL las convierte a
+ * timestamptz en hora de Madrid (como las tenía `facturas`). `pg` devuelve
+ * `Date`, que se serializa igual que en legacy; los fixtures en texto se
+ * preservan tal cual.
+ */
+function fechaAString(valor: string | Date): string {
+  return valor instanceof Date ? valor.toISOString() : valor;
+}
+
 function mapearFacturaApi(fila: FilaFacturaApiDb): FacturaApi {
   return {
     id_factura: fila.id_factura,
-    periodo: fila.periodo,
+    periodo: fechaAString(fila.periodo),
     importe_total: numeroONull(fila.importe_total),
     importe_fijo: numeroONull(fila.importe_fijo),
     kwh_calor: numeroONull(fila.kwh_calor),
@@ -135,8 +145,8 @@ function mapearFacturaApi(fila: FilaFacturaApiDb): FacturaApi {
     importe_frio: numeroONull(fila.importe_frio),
     importe_variable_acs: numeroONull(fila.importe_variable_acs),
     importe_acs: numeroONull(fila.importe_acs),
-    fecha_factura_inicio: fila.fecha_factura_inicio,
-    fecha_factura_fin: fila.fecha_factura_fin,
+    fecha_factura_inicio: fechaAString(fila.fecha_factura_inicio),
+    fecha_factura_fin: fechaAString(fila.fecha_factura_fin),
     tiene_pdf: fila.tiene_pdf === true,
   };
 }
@@ -151,7 +161,7 @@ function mapearFacturaAdmin(fila: FilaFacturaAdminDb): FacturaAdmin {
 function mapearDetalleAdmin(fila: FilaDetalleAdminDb): FacturaDetalleAdmin {
   return {
     piso: fila.piso,
-    periodo: fila.periodo,
+    periodo: fechaAString(fila.periodo),
     kwh_calor: numeroONull(fila.kwh_calor),
     kwh_frio: numeroONull(fila.kwh_frio),
     kwh_acs: numeroONull(fila.kwh_acs),
@@ -161,8 +171,8 @@ function mapearDetalleAdmin(fila: FilaDetalleAdminDb): FacturaDetalleAdmin {
     importe_frio: numeroONull(fila.importe_frio),
     importe_variable_acs: numeroONull(fila.importe_variable_acs),
     importe_acs: numeroONull(fila.importe_acs),
-    fecha_factura_inicio: fila.fecha_factura_inicio,
-    fecha_factura_fin: fila.fecha_factura_fin,
+    fecha_factura_inicio: fechaAString(fila.fecha_factura_inicio),
+    fecha_factura_fin: fechaAString(fila.fecha_factura_fin),
   };
 }
 
@@ -180,7 +190,7 @@ function mapearCop(fila: FilaCopDb): CopFila {
 
 const COLUMNAS_FACTURA = `
   r.id_factura,
-  p.fecha_inicio AS periodo,
+  (p.fecha_inicio::timestamp AT TIME ZONE 'Europe/Madrid') AS periodo,
   r.importe_total::float8 AS importe_total,
   r.importe_fijo::float8 AS importe_fijo,
   r.kwh_calor::float8 AS kwh_calor,
@@ -191,8 +201,8 @@ const COLUMNAS_FACTURA = `
   r.importe_variable_frio::float8 AS importe_frio,
   r.importe_variable_acs::float8 AS importe_variable_acs,
   r.importe_acs::float8 AS importe_acs,
-  p.fecha_inicio AS fecha_factura_inicio,
-  p.fecha_fin AS fecha_factura_fin`;
+  (p.fecha_inicio::timestamp AT TIME ZONE 'Europe/Madrid') AS fecha_factura_inicio,
+  (p.fecha_fin::timestamp AT TIME ZONE 'Europe/Madrid') AS fecha_factura_fin`;
 
 export async function listarFacturasPiso(piso: string): Promise<FacturaApi[]> {
   const { rows } = await query(
@@ -248,7 +258,7 @@ export async function obtenerDetalleFacturasAdmin(
 ): Promise<FacturaDetalleAdmin[]> {
   const { rows } = await query(
     `SELECT r.piso,
-            p.fecha_inicio AS periodo,
+            (p.fecha_inicio::timestamp AT TIME ZONE 'Europe/Madrid') AS periodo,
             r.kwh_calor::float8 AS kwh_calor,
             r.kwh_frio::float8 AS kwh_frio,
             r.kwh_acs::float8 AS kwh_acs,
@@ -258,8 +268,8 @@ export async function obtenerDetalleFacturasAdmin(
             r.importe_variable_frio::float8 AS importe_frio,
             r.importe_variable_acs::float8 AS importe_variable_acs,
             r.importe_acs::float8 AS importe_acs,
-            p.fecha_inicio AS fecha_factura_inicio,
-            p.fecha_fin AS fecha_factura_fin
+            (p.fecha_inicio::timestamp AT TIME ZONE 'Europe/Madrid') AS fecha_factura_inicio,
+            (p.fecha_fin::timestamp AT TIME ZONE 'Europe/Madrid') AS fecha_factura_fin
        FROM facturacion_recibos r
        JOIN facturacion_periodos p ON p.id = r.periodo_id
       WHERE r.id_factura = $1
@@ -304,8 +314,7 @@ export async function listarFacturasVecinoAdmin(
   piso: string,
 ): Promise<FacturaVecinoAdmin[]> {
   const { rows } = await query(
-    `SELECT ${COLUMNAS_FACTURA},
-            r.piso
+    `SELECT ${COLUMNAS_FACTURA}
        FROM facturacion_recibos r
        JOIN facturacion_periodos p ON p.id = r.periodo_id
       WHERE r.piso = $1
@@ -314,23 +323,10 @@ export async function listarFacturasVecinoAdmin(
   );
 
   return (rows as FilaFacturaVecinoAdminDb[]).map((fila) => {
-    const factura = mapearFacturaApi({ ...fila, tiene_pdf: false });
-    return {
-      id_factura: factura.id_factura,
-      piso: fila.piso,
-      periodo: factura.periodo,
-      importe_total: factura.importe_total,
-      importe_fijo: factura.importe_fijo,
-      kwh_calor: factura.kwh_calor,
-      kwh_frio: factura.kwh_frio,
-      kwh_acs: factura.kwh_acs,
-      m3_acs: factura.m3_acs,
-      importe_calor: factura.importe_calor,
-      importe_frio: factura.importe_frio,
-      importe_variable_acs: factura.importe_variable_acs,
-      importe_acs: factura.importe_acs,
-      fecha_factura_inicio: factura.fecha_factura_inicio,
-      fecha_factura_fin: factura.fecha_factura_fin,
-    };
+    const { tiene_pdf: _tienePdf, ...factura } = mapearFacturaApi({
+      ...fila,
+      tiene_pdf: false,
+    });
+    return factura;
   });
 }

@@ -211,6 +211,59 @@ describe('Contrato GET /api/facturas (legacy vs nueva)', () => {
     expect(mockQuery.mock.calls[2][1]).toEqual(['3C']);
   });
 
+  it('serializa fechas de periodo igual que legacy en invierno y verano (Madrid)', async () => {
+    const app = createApp();
+    const inviernoInicio = new Date('2025-12-31T23:00:00.000Z');
+    const inviernoFin = new Date('2026-01-31T23:00:00.000Z');
+    const veranoInicio = new Date('2026-03-31T22:00:00.000Z');
+    const veranoFin = new Date('2026-04-30T22:00:00.000Z');
+    const filaInvierno = {
+      ...facturaApiFixture,
+      id_factura: '1A-2025-12',
+      periodo: inviernoInicio,
+      fecha_factura_inicio: inviernoInicio,
+      fecha_factura_fin: inviernoFin,
+    };
+    const filaVerano = {
+      ...facturaApiFixture,
+      id_factura: '1A-2026-04',
+      periodo: veranoInicio,
+      fecha_factura_inicio: veranoInicio,
+      fecha_factura_fin: veranoFin,
+    };
+
+    config.facturacionFuenteRecibos = 'legacy';
+    mockQuery.mockResolvedValueOnce({ rows: [filaInvierno, filaVerano] });
+    const legacy = await request(app)
+      .get('/api/facturas')
+      .set('Authorization', `Bearer ${userToken()}`);
+    expect(legacy.status).toBe(200);
+    expect(legacy.body[0].fecha_factura_inicio).toBe('2025-12-31T23:00:00.000Z');
+    expect(legacy.body[0].fecha_factura_fin).toBe('2026-01-31T23:00:00.000Z');
+    expect(legacy.body[1].fecha_factura_inicio).toBe('2026-03-31T22:00:00.000Z');
+    expect(legacy.body[1].fecha_factura_fin).toBe('2026-04-30T22:00:00.000Z');
+
+    config.facturacionFuenteRecibos = 'nueva';
+    mockQuery.mockResolvedValueOnce({ rows: [filaInvierno, filaVerano] });
+    const nueva = await request(app)
+      .get('/api/facturas')
+      .set('Authorization', `Bearer ${userToken()}`);
+    expect(nueva.status).toBe(200);
+
+    expect(nueva.body).toEqual(legacy.body);
+    expect(nueva.body[0].periodo).toBe('2025-12-31T23:00:00.000Z');
+    expect(nueva.body[0].fecha_factura_inicio).toBe('2025-12-31T23:00:00.000Z');
+    expect(nueva.body[0].fecha_factura_fin).toBe('2026-01-31T23:00:00.000Z');
+    expect(nueva.body[1].periodo).toBe('2026-03-31T22:00:00.000Z');
+    expect(nueva.body[1].fecha_factura_inicio).toBe('2026-03-31T22:00:00.000Z');
+    expect(nueva.body[1].fecha_factura_fin).toBe('2026-04-30T22:00:00.000Z');
+
+    const sql = String(mockQuery.mock.calls[1][0]);
+    expect(sql).toContain("AT TIME ZONE 'Europe/Madrid'");
+    expect(sql).toContain('p.fecha_inicio::timestamp');
+    expect(sql).toContain('p.fecha_fin::timestamp');
+  });
+
   it('mantiene la consulta legacy intacta cuando la fuente es legacy', async () => {
     const app = createApp();
     mockQuery.mockResolvedValueOnce({ rows: [] });
@@ -329,6 +382,7 @@ describe('Endpoints admin en modo nueva', () => {
     expect(sql).toContain('FROM facturacion_recibos');
     expect(sql).toContain('facturacion_periodos');
     expect(sql).toContain('tiene_pdf');
+    expect(sql).toContain("AT TIME ZONE 'Europe/Madrid'");
   });
 
   it('GET /api/admin/aerotermia/facturas/:id devuelve el detalle por piso', async () => {
@@ -357,6 +411,9 @@ describe('Endpoints admin en modo nueva', () => {
     const sql = String(mockQuery.mock.calls[0][0]);
     expect(sql).toContain('FROM facturacion_recibos');
     expect(sql).toContain('r.id_factura = $1');
+    expect(sql).toContain("AT TIME ZONE 'Europe/Madrid'");
+    expect(sql).toContain('p.fecha_inicio::timestamp');
+    expect(sql).toContain('p.fecha_fin::timestamp');
   });
 
   it('GET /api/admin/vecinos/:piso/facturas en modo nueva mantiene exactamente el contrato legacy', async () => {
@@ -371,7 +428,9 @@ describe('Endpoints admin en modo nueva', () => {
     expect(legacy.status).toBe(200);
 
     config.facturacionFuenteRecibos = 'nueva';
-    mockQuery.mockResolvedValueOnce({ rows: [{ ...fixtureVecino }] });
+    mockQuery.mockResolvedValueOnce({
+      rows: [{ ...fixtureVecino, piso: '1A' }],
+    });
     const nueva = await request(app)
       .get('/api/admin/vecinos/1A/facturas')
       .set('Authorization', `Bearer ${userToken('admin')}`);
@@ -383,9 +442,13 @@ describe('Endpoints admin en modo nueva', () => {
     );
     expect(tiposDeFila(nueva.body[0])).toEqual(tiposDeFila(legacy.body[0]));
     expect(nueva.body[0]).not.toHaveProperty('tiene_pdf');
+    expect(nueva.body[0]).not.toHaveProperty('piso');
     const sql = String(mockQuery.mock.calls[1][0]);
+    const selectClause = sql.split('FROM facturacion_recibos')[0];
     expect(sql).toContain('FROM facturacion_recibos');
     expect(sql).toContain('r.piso = $1');
+    expect(sql).toContain("AT TIME ZONE 'Europe/Madrid'");
+    expect(selectClause).not.toContain('r.piso');
     expect(mockQuery.mock.calls[1][1]).toEqual(['1A']);
   });
 
