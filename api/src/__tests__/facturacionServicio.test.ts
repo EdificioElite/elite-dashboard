@@ -237,6 +237,7 @@ interface DepsMock {
   guardarIncidencia: ReturnType<typeof vi.fn>;
   eliminarIncidencia: ReturnType<typeof vi.fn>;
   listarPeriodosPendientesEmision: ReturnType<typeof vi.fn>;
+  listarPeriodosConCorreosPendientes: ReturnType<typeof vi.fn>;
   emitirPeriodo: ReturnType<typeof vi.fn>;
   depsEmision?: Record<string, unknown>;
 }
@@ -254,6 +255,7 @@ function crearDeps(overrides: Partial<DepsMock> = {}): DepsMock {
     guardarIncidencia: vi.fn(async () => undefined),
     eliminarIncidencia: vi.fn(async () => undefined),
     listarPeriodosPendientesEmision: vi.fn(async () => []),
+    listarPeriodosConCorreosPendientes: vi.fn(async () => []),
     emitirPeriodo: vi.fn(async () => ({ ok: true })),
     ...overrides,
   };
@@ -552,6 +554,318 @@ describe('procesarFacturacionAerotermia', () => {
     expect(resumen).toMatchObject({ periodosEmitidos: 1, erroresEmision: 0, ok: true });
     expect(depsEmision.marcarCorreosOmitidosPeriodo).toHaveBeenCalledWith('periodo-1', false);
     expect(depsEmision.marcarPeriodoEmitido).toHaveBeenCalledWith('periodo-1');
+    expect(createTransportMock).not.toHaveBeenCalled();
+  });
+
+  it('con envío activo procesa los correos pendientes de periodos ya emitidos sin reemitir ni tocar Drive', async () => {
+    const pendiente = periodoGuardado({
+      id: 'periodo-1',
+      estado: 'emitido',
+      parametros: { ...CONFIG, envioEmailActivo: true },
+      adminEmailEstado: 'pendiente',
+    });
+    const deps = crearDeps({
+      cargarConfiguracion: vi.fn(async () => ({ ...CONFIG, envioEmailActivo: true })),
+      listarFacturasFacturables: vi.fn(async () => []),
+      listarPeriodosConCorreosPendientes: vi.fn(async () => [pendiente]),
+    });
+
+    const resumen = await procesarFacturacionAerotermia(
+      deps as unknown as DepsServicioFacturacion,
+    );
+
+    expect(deps.listarPeriodosConCorreosPendientes).toHaveBeenCalledWith(CONFIG.maxIntentosEmail);
+    expect(deps.emitirPeriodo).toHaveBeenCalledTimes(1);
+    expect(deps.emitirPeriodo).toHaveBeenCalledWith('periodo-1', {
+      adminConfigurado: false,
+    });
+    expect(resumen).toMatchObject({
+      periodosEmitidos: 0,
+      erroresEmision: 0,
+      ok: true,
+    });
+  });
+
+  it('con envío desactivado no consulta ni procesa correos pendientes', async () => {
+    const deps = crearDeps({
+      listarFacturasFacturables: vi.fn(async () => []),
+      listarPeriodosConCorreosPendientes: vi.fn(async () => [
+        periodoGuardado({ id: 'periodo-1', estado: 'emitido' }),
+      ]),
+    });
+
+    const resumen = await procesarFacturacionAerotermia(
+      deps as unknown as DepsServicioFacturacion,
+    );
+
+    expect(deps.listarPeriodosConCorreosPendientes).not.toHaveBeenCalled();
+    expect(deps.emitirPeriodo).not.toHaveBeenCalled();
+    expect(resumen).toMatchObject({ periodosEmitidos: 0, ok: true });
+  });
+
+  it('no reprocesa correos en la misma pasada de un periodo recién emitido', async () => {
+    const nuevo = periodoGuardado({ id: 'periodo-1', estado: 'calculado' });
+    const deps = crearDeps({
+      cargarConfiguracion: vi.fn(async () => ({ ...CONFIG, envioEmailActivo: true })),
+      listarFacturasFacturables: vi.fn(async () => []),
+      listarPeriodosPendientesEmision: vi.fn(async () => [nuevo]),
+      listarPeriodosConCorreosPendientes: vi.fn(async () => [
+        periodoGuardado({ id: 'periodo-1', estado: 'emitido' }),
+      ]),
+    });
+
+    const resumen = await procesarFacturacionAerotermia(
+      deps as unknown as DepsServicioFacturacion,
+    );
+
+    expect(deps.emitirPeriodo).toHaveBeenCalledTimes(1);
+    expect(resumen).toMatchObject({ periodosEmitidos: 1, ok: true });
+  });
+
+  it('P5: histórico emitido con envío desactivado no envía al activarlo y un periodo nuevo sí se envía', async () => {
+    config.facturacionAdminEmail = 'admin@example.com';
+    const CONFIG_INACTIVA: ParametrosFacturacion = { ...CONFIG, envioEmailActivo: false };
+    const CONFIG_ACTIVA: ParametrosFacturacion = { ...CONFIG, envioEmailActivo: true };
+    let configuracionActual = CONFIG_INACTIVA;
+
+    const periodos = new Map<string, DetalleFacturacionAdmin>();
+    const facturas: FacturaSuministroFacturable[] = [FACTURA];
+    let secuencia = 0;
+
+    const detalles = (): DetalleFacturacionAdmin[] => Array.from(periodos.values());
+    const buscarDetalle = (id: string): DetalleFacturacionAdmin | null =>
+      detalles().find((periodo) => periodo.id === id) ?? null;
+    const buscarRecibo = (reciboId: string): ReciboGuardado | null => {
+      for (const periodo of detalles()) {
+        const recibo = periodo.recibos.find((candidato) => candidato.id === reciboId);
+        if (recibo) return recibo;
+      }
+      return null;
+    };
+
+    const correos = {
+      enviarReciboVecino: vi.fn(async () => undefined),
+      enviarResumenAdmin: vi.fn(async () => undefined),
+    };
+
+    const depsEmision = {
+      obtenerPeriodo: vi.fn(async (id: string) => {
+        const periodo = buscarDetalle(id);
+        return periodo ? { ...periodo, recibos: [...periodo.recibos] } : null;
+      }),
+      generarPdfRecibo: vi.fn(async () => Buffer.from('%PDF')),
+      generarExcelResumen: vi.fn(async () => Buffer.from('XLSX')),
+      carpetaFacturacionPeriodo: vi.fn(async (numeroFactura: string) => `carpeta-${numeroFactura}`),
+      buscarArchivoEnCarpeta: vi.fn(async () => null),
+      subirPdfRecibo: vi.fn(async (_buffer: Buffer, nombre: string) => `pdf-${nombre}`),
+      subirExcelResumen: vi.fn(async (_buffer: Buffer, nombre: string) => `excel-${nombre}`),
+      guardarDrivePeriodo: vi.fn(async (id: string, carpetaId: string, excelId: string) => {
+        const periodo = buscarDetalle(id);
+        if (periodo) {
+          periodo.driveFolderId = carpetaId;
+          periodo.driveExcelFileId = excelId;
+        }
+      }),
+      guardarPdfRecibo: vi.fn(async (reciboId: string, fileId: string, nombre: string) => {
+        const recibo = buscarRecibo(reciboId);
+        if (recibo) {
+          recibo.driveFileId = fileId;
+          recibo.nombreArchivo = nombre;
+        }
+      }),
+      marcarPeriodoEmitido: vi.fn(async (id: string) => {
+        const periodo = buscarDetalle(id);
+        if (periodo) periodo.estado = 'emitido';
+      }),
+      marcarPeriodoErrorEmision: vi.fn(async (id: string, error: string) => {
+        const periodo = buscarDetalle(id);
+        if (periodo) {
+          periodo.estado = 'error';
+          periodo.errorUltimo = error;
+        }
+      }),
+      marcarCorreosOmitidosPeriodo: vi.fn(async (id: string, adminConfigurado: boolean) => {
+        const periodo = buscarDetalle(id);
+        if (!periodo) return;
+        for (const recibo of periodo.recibos) {
+          const elegible = recibo.email !== null && recibo.email.trim() !== '' && recibo.enviarEmail;
+          recibo.emailEstado = elegible ? 'omitido' : 'no_aplica';
+          recibo.emailError = null;
+        }
+        periodo.adminEmailEstado = adminConfigurado ? 'omitido' : 'no_aplica';
+        periodo.adminEmailError = null;
+      }),
+      facturaYaFacturadaPorN8n: vi.fn(async () => false),
+      actualizarEmailRecibo: vi.fn(
+        async (id: string, estado: ReciboGuardado['emailEstado'], intentos: number, error: string | null) => {
+          const recibo = buscarRecibo(id);
+          if (recibo) {
+            recibo.emailEstado = estado;
+            recibo.emailIntentos = intentos;
+            recibo.emailError = error;
+          }
+        },
+      ),
+      actualizarEmailAdminPeriodo: vi.fn(
+        async (
+          id: string,
+          estado: PeriodoGuardado['adminEmailEstado'],
+          intentos: number,
+          error: string | null,
+        ) => {
+          const periodo = buscarDetalle(id);
+          if (periodo) {
+            periodo.adminEmailEstado = estado;
+            periodo.adminEmailIntentos = intentos;
+            periodo.adminEmailError = error;
+          }
+        },
+      ),
+      correos,
+    };
+
+    const deps = crearDeps({
+      cargarConfiguracion: vi.fn(async () => ({ ...configuracionActual })),
+      listarFacturasFacturables: vi.fn(async () => [...facturas]),
+      obtenerPeriodoPorFactura: vi.fn(async (facturaId: string) =>
+        detalles().find((periodo) => periodo.facturaSuministroId === facturaId) ?? null,
+      ),
+      calcularPeriodo: vi.fn((factura: FacturaSuministroFacturable, parametros: ParametrosFacturacion) => ({
+        ok: true as const,
+        periodo: {
+          ...PERIODO_CALCULADO,
+          numeroFactura: factura.numeroFactura,
+          parametros,
+        },
+      })),
+      guardarPeriodoCalculado: vi.fn(
+        async (periodoCalculado: PeriodoCalculado, opciones?: { facturaSuministroId?: string; parametros?: ParametrosFacturacion }) => {
+          secuencia += 1;
+          const id = `periodo-${secuencia}`;
+          const facturaId = opciones?.facturaSuministroId ?? FACTURA.id;
+          const parametros = opciones?.parametros ?? configuracionActual;
+          const detalle: DetalleFacturacionAdmin = {
+            ...periodoGuardado({
+              id,
+              facturaSuministroId: facturaId,
+              numeroFacturaElectrica: periodoCalculado.numeroFactura,
+              parametros,
+              estado: 'calculado',
+            }),
+            enviadoPorN8n: false,
+            recibos: [
+              reciboGuardado({
+                id: `recibo-${secuencia}`,
+                periodoId: id,
+                idFactura: `${periodoCalculado.numeroFactura}-1A`,
+                emailEstado: 'no_aplica',
+                emailIntentos: 0,
+              }),
+            ],
+          };
+          periodos.set(facturaId, detalle);
+          return id;
+        },
+      ),
+      listarPeriodosPendientesEmision: vi.fn(async () =>
+        detalles()
+          .filter((periodo) => periodo.estado === 'calculado' || periodo.estado === 'error')
+          .map(({ recibos: _recibos, enviadoPorN8n: _enviadoPorN8n, ...periodo }) => periodo),
+      ),
+      listarPeriodosConCorreosPendientes: vi.fn(async (maxIntentos: number) =>
+        detalles()
+          .filter((periodo) => {
+            const adminPendiente =
+              (periodo.adminEmailEstado === 'pendiente' || periodo.adminEmailEstado === 'error') &&
+              periodo.adminEmailIntentos < maxIntentos;
+            const reciboPendiente = periodo.recibos.some(
+              (recibo) =>
+                (recibo.emailEstado === 'pendiente' || recibo.emailEstado === 'error') &&
+                recibo.emailIntentos < maxIntentos,
+            );
+            return adminPendiente || reciboPendiente;
+          })
+          .map(({ recibos: _recibos, enviadoPorN8n: _enviadoPorN8n, ...periodo }) => periodo),
+      ),
+      emitirPeriodo: undefined,
+      depsEmision,
+    });
+
+    const primeraPasada = await procesarFacturacionAerotermia(
+      deps as unknown as DepsServicioFacturacion,
+    );
+    expect(primeraPasada).toMatchObject({ periodosCreados: 1, periodosEmitidos: 1, ok: true });
+    const historico = buscarDetalle('periodo-1');
+    expect(historico?.estado).toBe('emitido');
+    expect(historico?.recibos[0].emailEstado).toBe('omitido');
+    expect(historico?.adminEmailEstado).toBe('omitido');
+    expect(correos.enviarReciboVecino).not.toHaveBeenCalled();
+    expect(correos.enviarResumenAdmin).not.toHaveBeenCalled();
+    expect(createTransportMock).not.toHaveBeenCalled();
+
+    correos.enviarReciboVecino.mockClear();
+    correos.enviarResumenAdmin.mockClear();
+    depsEmision.actualizarEmailRecibo.mockClear();
+    depsEmision.actualizarEmailAdminPeriodo.mockClear();
+    depsEmision.generarPdfRecibo.mockClear();
+    depsEmision.generarExcelResumen.mockClear();
+    depsEmision.subirPdfRecibo.mockClear();
+    depsEmision.subirExcelResumen.mockClear();
+
+    configuracionActual = CONFIG_ACTIVA;
+    const segundaPasada = await procesarFacturacionAerotermia(
+      deps as unknown as DepsServicioFacturacion,
+    );
+    expect(segundaPasada).toMatchObject({
+      periodosCreados: 0,
+      periodosExistentes: 1,
+      periodosEmitidos: 0,
+      ok: true,
+    });
+    expect(deps.listarPeriodosConCorreosPendientes).toHaveBeenCalledWith(CONFIG.maxIntentosEmail);
+    expect(correos.enviarReciboVecino).not.toHaveBeenCalled();
+    expect(correos.enviarResumenAdmin).not.toHaveBeenCalled();
+    expect(depsEmision.actualizarEmailRecibo).not.toHaveBeenCalled();
+    expect(depsEmision.actualizarEmailAdminPeriodo).not.toHaveBeenCalled();
+    expect(depsEmision.facturaYaFacturadaPorN8n).not.toHaveBeenCalled();
+    expect(historico?.recibos[0].emailEstado).toBe('omitido');
+    expect(historico?.adminEmailEstado).toBe('omitido');
+
+    facturas.push({
+      ...FACTURA,
+      id: 'factura-2',
+      numeroFactura: 'F-2026-002',
+      periodoInicio: '2026-12-01',
+      periodoFin: '2026-12-31',
+    });
+    const terceraPasada = await procesarFacturacionAerotermia(
+      deps as unknown as DepsServicioFacturacion,
+    );
+    expect(terceraPasada).toMatchObject({
+      facturasFacturables: 2,
+      periodosCreados: 1,
+      periodosExistentes: 1,
+      periodosEmitidos: 1,
+      ok: true,
+    });
+    expect(correos.enviarReciboVecino).toHaveBeenCalledTimes(1);
+    expect(correos.enviarReciboVecino).toHaveBeenCalledWith(
+      expect.objectContaining({ idFactura: 'F-2026-002-1A', email: 'vecino@example.com' }),
+      Buffer.from('%PDF'),
+      expect.objectContaining({ numeroFactura: 'F-2026-002' }),
+    );
+    expect(correos.enviarResumenAdmin).toHaveBeenCalledTimes(1);
+    expect(correos.enviarResumenAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({ numeroFactura: 'F-2026-002' }),
+      Buffer.from('XLSX'),
+    );
+    const nuevo = buscarDetalle('periodo-2');
+    expect(nuevo?.recibos[0].emailEstado).toBe('enviado');
+    expect(nuevo?.recibos[0].emailIntentos).toBe(1);
+    expect(nuevo?.adminEmailEstado).toBe('enviado');
+    expect(nuevo?.adminEmailIntentos).toBe(1);
+    expect(historico?.recibos[0].emailEstado).toBe('omitido');
+    expect(historico?.adminEmailEstado).toBe('omitido');
     expect(createTransportMock).not.toHaveBeenCalled();
   });
 

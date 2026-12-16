@@ -188,6 +188,13 @@ function crearDeps(
     marcarPeriodoEmitido: vi.fn(async () => undefined),
     marcarPeriodoErrorEmision: vi.fn(async () => undefined),
     marcarCorreosOmitidosPeriodo: vi.fn(async () => undefined),
+    correos: {
+      enviarReciboVecino: vi.fn(async () => undefined),
+      enviarResumenAdmin: vi.fn(async () => undefined),
+    },
+    facturaYaFacturadaPorN8n: vi.fn(async () => false),
+    actualizarEmailRecibo: vi.fn(async () => undefined),
+    actualizarEmailAdminPeriodo: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -607,6 +614,366 @@ describe('emitirPeriodo', () => {
     expect(deps.marcarPeriodoEmitido).not.toHaveBeenCalled();
     expect(deps.marcarPeriodoErrorEmision).not.toHaveBeenCalled();
     expect(await valorMetrica(facturacionPeriodosTotal, { outcome: 'error' })).toBe(1);
+  });
+
+  it('con envío activo envía a elegibles y resumen admin, actualiza enviado e intentos', async () => {
+    const detalle = detalleCon(recibosPorDefecto(), {
+      parametros: { ...PARAMETROS, envioEmailActivo: true },
+    });
+    const deps = crearDeps(detalle, { adminConfigurado: true });
+
+    const resultado = await emitirPeriodo('periodo-1', deps);
+
+    expect(resultado).toEqual({ ok: true });
+    expect(deps.marcarCorreosOmitidosPeriodo).not.toHaveBeenCalled();
+    expect(deps.marcarPeriodoEmitido).toHaveBeenCalledWith('periodo-1');
+    expect(deps.correos.enviarReciboVecino).toHaveBeenCalledTimes(1);
+    const [reciboEnviado, pdfAdjunto, periodoEnviado] = vi
+      .mocked(deps.correos.enviarReciboVecino)
+      .mock.calls[0] as [ReciboCalculado, Buffer, PeriodoCalculado];
+    expect(reciboEnviado).toMatchObject({
+      idFactura: 'F-2026-001-1A',
+      email: 'vecino@example.com',
+      piso: '1A',
+    });
+    expect(pdfAdjunto).toEqual(Buffer.from('%PDF'));
+    expect(periodoEnviado.numeroFactura).toBe('F-2026-001');
+    expect(deps.actualizarEmailRecibo).toHaveBeenCalledWith('recibo-1', 'pendiente', 0, null);
+    expect(deps.actualizarEmailRecibo).toHaveBeenLastCalledWith('recibo-1', 'enviado', 1, null);
+    expect(deps.actualizarEmailRecibo).not.toHaveBeenCalledWith(
+      'recibo-2',
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(deps.actualizarEmailRecibo).not.toHaveBeenCalledWith(
+      'recibo-3',
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
+
+    expect(deps.correos.enviarResumenAdmin).toHaveBeenCalledTimes(1);
+    expect(deps.correos.enviarResumenAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({ numeroFactura: 'F-2026-001' }),
+      Buffer.from('XLSX'),
+    );
+    expect(deps.actualizarEmailAdminPeriodo).toHaveBeenCalledWith('periodo-1', 'pendiente', 0, null);
+    expect(deps.actualizarEmailAdminPeriodo).toHaveBeenLastCalledWith(
+      'periodo-1',
+      'enviado',
+      1,
+      null,
+    );
+    expect(createTransportMock).not.toHaveBeenCalled();
+  });
+
+  it('un fallo de correo no revierte PDFs ni otros recibos y el periodo queda emitido', async () => {
+    const recibos = [
+      reciboGuardado(),
+      reciboGuardado({
+        id: 'recibo-2',
+        idFactura: 'F-2026-001-2B',
+        piso: '2B',
+        email: 'otro@example.com',
+        enviarEmail: true,
+      }),
+    ];
+    const detalle = detalleCon(recibos, {
+      parametros: { ...PARAMETROS, envioEmailActivo: true },
+    });
+    const deps = crearDeps(detalle, {
+      adminConfigurado: true,
+      correos: {
+        enviarReciboVecino: vi.fn(async (recibo: ReciboCalculado) => {
+          if (recibo.idFactura === 'F-2026-001-1A') {
+            throw new Error('smtp caido');
+          }
+        }),
+        enviarResumenAdmin: vi.fn(async () => undefined),
+      },
+    });
+
+    const resultado = await emitirPeriodo('periodo-1', deps);
+
+    expect(resultado).toEqual({ ok: true });
+    expect(deps.marcarPeriodoEmitido).toHaveBeenCalledWith('periodo-1');
+    expect(deps.marcarPeriodoErrorEmision).not.toHaveBeenCalled();
+    expect(deps.subirPdfRecibo).toHaveBeenCalledTimes(2);
+    expect(deps.guardarPdfRecibo).toHaveBeenCalledTimes(2);
+    expect(deps.actualizarEmailRecibo).toHaveBeenCalledWith('recibo-1', 'error', 1, 'smtp caido');
+    expect(deps.actualizarEmailRecibo).toHaveBeenCalledWith('recibo-2', 'enviado', 1, null);
+    expect(deps.correos.enviarResumenAdmin).toHaveBeenCalledTimes(1);
+    expect(deps.actualizarEmailAdminPeriodo).toHaveBeenLastCalledWith(
+      'periodo-1',
+      'enviado',
+      1,
+      null,
+    );
+  });
+
+  it('un fallo del resumen admin no invalida PDFs ni recibos de vecinos', async () => {
+    const detalle = detalleCon([reciboGuardado()], {
+      parametros: { ...PARAMETROS, envioEmailActivo: true },
+    });
+    const deps = crearDeps(detalle, {
+      adminConfigurado: true,
+      correos: {
+        enviarReciboVecino: vi.fn(async () => undefined),
+        enviarResumenAdmin: vi.fn(async () => {
+          throw new Error('admin caido');
+        }),
+      },
+    });
+
+    const resultado = await emitirPeriodo('periodo-1', deps);
+
+    expect(resultado).toEqual({ ok: true });
+    expect(deps.marcarPeriodoEmitido).toHaveBeenCalledWith('periodo-1');
+    expect(deps.subirPdfRecibo).toHaveBeenCalledTimes(1);
+    expect(deps.actualizarEmailRecibo).toHaveBeenLastCalledWith('recibo-1', 'enviado', 1, null);
+    expect(deps.actualizarEmailAdminPeriodo).toHaveBeenCalledWith(
+      'periodo-1',
+      'error',
+      1,
+      'admin caido',
+    );
+  });
+
+  it('reintenta pendiente/error de un periodo emitido hasta maxIntentosEmail sin subir PDFs ni Excel', async () => {
+    const recibos = [
+      reciboGuardado({ emailEstado: 'error', emailIntentos: 2 }),
+      reciboGuardado({
+        id: 'recibo-2',
+        idFactura: 'F-2026-001-2B',
+        piso: '2B',
+        email: 'otro@example.com',
+        emailEstado: 'enviado',
+        emailIntentos: 1,
+      }),
+      reciboGuardado({
+        id: 'recibo-3',
+        idFactura: 'F-2026-001-3C',
+        piso: '3C',
+        email: 'om@example.com',
+        emailEstado: 'omitido',
+        emailIntentos: 0,
+      }),
+    ];
+    const detalle = detalleCon(recibos, {
+      estado: 'emitido',
+      parametros: { ...PARAMETROS, envioEmailActivo: true },
+      adminEmailEstado: 'error',
+      adminEmailIntentos: 2,
+      driveFolderId: 'carpeta-1',
+      driveExcelFileId: 'excel-1',
+    });
+    const deps = crearDeps(detalle, {
+      adminConfigurado: true,
+      correos: {
+        enviarReciboVecino: vi.fn(async () => {
+          throw new Error('smtp caido');
+        }),
+        enviarResumenAdmin: vi.fn(async () => {
+          throw new Error('admin caido');
+        }),
+      },
+    });
+
+    const resultado = await emitirPeriodo('periodo-1', deps);
+
+    expect(resultado).toEqual({ ok: true });
+    expect(deps.correos.enviarReciboVecino).toHaveBeenCalledTimes(1);
+    expect(deps.correos.enviarResumenAdmin).toHaveBeenCalledTimes(1);
+    expect(deps.actualizarEmailRecibo).toHaveBeenCalledTimes(1);
+    expect(deps.actualizarEmailRecibo).toHaveBeenCalledWith('recibo-1', 'error', 3, 'smtp caido');
+    expect(deps.actualizarEmailAdminPeriodo).toHaveBeenCalledWith(
+      'periodo-1',
+      'error',
+      3,
+      'admin caido',
+    );
+    expect(deps.carpetaFacturacionPeriodo).not.toHaveBeenCalled();
+    expect(deps.buscarArchivoEnCarpeta).not.toHaveBeenCalled();
+    expect(deps.subirPdfRecibo).not.toHaveBeenCalled();
+    expect(deps.subirExcelResumen).not.toHaveBeenCalled();
+    expect(deps.guardarDrivePeriodo).not.toHaveBeenCalled();
+    expect(deps.guardarPdfRecibo).not.toHaveBeenCalled();
+    expect(deps.marcarPeriodoEmitido).not.toHaveBeenCalled();
+    expect(deps.marcarPeriodoErrorEmision).not.toHaveBeenCalled();
+
+    const agotados = detalleCon(
+      [
+        reciboGuardado({ emailEstado: 'error', emailIntentos: 3 }),
+        recibos[1],
+        recibos[2],
+      ],
+      {
+        estado: 'emitido',
+        parametros: { ...PARAMETROS, envioEmailActivo: true },
+        adminEmailEstado: 'error',
+        adminEmailIntentos: 3,
+        driveFolderId: 'carpeta-1',
+        driveExcelFileId: 'excel-1',
+      },
+    );
+    const depsAgotados = crearDeps(agotados, { adminConfigurado: true });
+
+    const segundo = await emitirPeriodo('periodo-1', depsAgotados);
+
+    expect(segundo).toEqual({ ok: true });
+    expect(depsAgotados.correos.enviarReciboVecino).not.toHaveBeenCalled();
+    expect(depsAgotados.correos.enviarResumenAdmin).not.toHaveBeenCalled();
+    expect(depsAgotados.actualizarEmailRecibo).not.toHaveBeenCalled();
+    expect(depsAgotados.actualizarEmailAdminPeriodo).not.toHaveBeenCalled();
+  });
+
+  it('retoma un envío pendiente de una pasada interrumpida y no reenvía enviado/omitido', async () => {
+    const pendiente = detalleCon(
+      [
+        reciboGuardado({ emailEstado: 'pendiente', emailIntentos: 0 }),
+        reciboGuardado({
+          id: 'recibo-2',
+          idFactura: 'F-2026-001-2B',
+          piso: '2B',
+          email: 'otro@example.com',
+          emailEstado: 'enviado',
+          emailIntentos: 1,
+        }),
+        reciboGuardado({
+          id: 'recibo-3',
+          idFactura: 'F-2026-001-3C',
+          piso: '3C',
+          email: 'om@example.com',
+          emailEstado: 'omitido',
+          emailIntentos: 0,
+        }),
+      ],
+      {
+        estado: 'emitido',
+        parametros: { ...PARAMETROS, envioEmailActivo: true },
+        adminEmailEstado: 'pendiente',
+        adminEmailIntentos: 0,
+        driveFolderId: 'carpeta-1',
+        driveExcelFileId: 'excel-1',
+      },
+    );
+    const deps = crearDeps(pendiente, { adminConfigurado: true });
+
+    const resultado = await emitirPeriodo('periodo-1', deps);
+
+    expect(resultado).toEqual({ ok: true });
+    expect(deps.correos.enviarReciboVecino).toHaveBeenCalledTimes(1);
+    expect(deps.correos.enviarResumenAdmin).toHaveBeenCalledTimes(1);
+    expect(deps.actualizarEmailRecibo).toHaveBeenCalledWith('recibo-1', 'enviado', 1, null);
+    expect(deps.actualizarEmailAdminPeriodo).toHaveBeenCalledWith('periodo-1', 'enviado', 1, null);
+
+    const soloOtrosEstados = detalleCon(
+      [
+        reciboGuardado({ emailEstado: 'enviado', emailIntentos: 1 }),
+        reciboGuardado({
+          id: 'recibo-3',
+          idFactura: 'F-2026-001-3C',
+          piso: '3C',
+          email: 'om@example.com',
+          emailEstado: 'omitido',
+          emailIntentos: 0,
+        }),
+      ],
+      {
+        estado: 'emitido',
+        parametros: { ...PARAMETROS, envioEmailActivo: true },
+        adminEmailEstado: 'omitido',
+        adminEmailIntentos: 0,
+      },
+    );
+    const depsOtros = crearDeps(soloOtrosEstados, { adminConfigurado: true });
+
+    const segundo = await emitirPeriodo('periodo-1', depsOtros);
+
+    expect(segundo).toEqual({ ok: true });
+    expect(depsOtros.correos.enviarReciboVecino).not.toHaveBeenCalled();
+    expect(depsOtros.correos.enviarResumenAdmin).not.toHaveBeenCalled();
+    expect(depsOtros.actualizarEmailRecibo).not.toHaveBeenCalled();
+    expect(depsOtros.actualizarEmailAdminPeriodo).not.toHaveBeenCalled();
+    expect(depsOtros.carpetaFacturacionPeriodo).not.toHaveBeenCalled();
+    expect(depsOtros.buscarArchivoEnCarpeta).not.toHaveBeenCalled();
+  });
+
+  it('R1.a: con facturada=true no envía, marca omitido enviado por n8n; con false o forzado sí envía', async () => {
+    const detalle = detalleCon([reciboGuardado()], {
+      parametros: { ...PARAMETROS, envioEmailActivo: true },
+    });
+
+    const depsN8n = crearDeps(detalle, {
+      adminConfigurado: true,
+      facturaYaFacturadaPorN8n: vi.fn(async () => true),
+    });
+    const resultadoN8n = await emitirPeriodo('periodo-1', depsN8n);
+
+    expect(resultadoN8n).toEqual({ ok: true });
+    expect(depsN8n.facturaYaFacturadaPorN8n).toHaveBeenCalledWith('F-2026-001');
+    expect(depsN8n.correos.enviarReciboVecino).not.toHaveBeenCalled();
+    expect(depsN8n.correos.enviarResumenAdmin).not.toHaveBeenCalled();
+    expect(depsN8n.actualizarEmailRecibo).toHaveBeenCalledWith(
+      'recibo-1',
+      'omitido',
+      0,
+      'enviado por n8n',
+    );
+    expect(depsN8n.actualizarEmailAdminPeriodo).toHaveBeenCalledWith(
+      'periodo-1',
+      'omitido',
+      0,
+      'enviado por n8n',
+    );
+    expect(depsN8n.subirPdfRecibo).toHaveBeenCalledTimes(1);
+    expect(depsN8n.marcarPeriodoEmitido).toHaveBeenCalledWith('periodo-1');
+    expect(createTransportMock).not.toHaveBeenCalled();
+
+    const depsNoFacturada = crearDeps(detalle, {
+      adminConfigurado: true,
+      facturaYaFacturadaPorN8n: vi.fn(async () => false),
+    });
+    await emitirPeriodo('periodo-1', depsNoFacturada);
+
+    expect(depsNoFacturada.correos.enviarReciboVecino).toHaveBeenCalledTimes(1);
+    expect(depsNoFacturada.correos.enviarResumenAdmin).toHaveBeenCalledTimes(1);
+    expect(depsNoFacturada.actualizarEmailRecibo).toHaveBeenLastCalledWith(
+      'recibo-1',
+      'enviado',
+      1,
+      null,
+    );
+
+    const depsForzado = crearDeps(detalle, {
+      adminConfigurado: true,
+      facturaYaFacturadaPorN8n: vi.fn(async () => true),
+    });
+    await emitirPeriodo('periodo-1', depsForzado, { forzarEnvioN8n: true });
+
+    expect(depsForzado.correos.enviarReciboVecino).toHaveBeenCalledTimes(1);
+    expect(depsForzado.correos.enviarResumenAdmin).toHaveBeenCalledTimes(1);
+    expect(depsForzado.actualizarEmailRecibo).toHaveBeenLastCalledWith(
+      'recibo-1',
+      'enviado',
+      1,
+      null,
+    );
+  });
+
+  it('con envío activo y sin admin configurado no envía resumen de administración', async () => {
+    const detalle = detalleCon([reciboGuardado()], {
+      parametros: { ...PARAMETROS, envioEmailActivo: true },
+    });
+    const deps = crearDeps(detalle, { adminConfigurado: false });
+
+    const resultado = await emitirPeriodo('periodo-1', deps);
+
+    expect(resultado).toEqual({ ok: true });
+    expect(deps.correos.enviarReciboVecino).toHaveBeenCalledTimes(1);
+    expect(deps.correos.enviarResumenAdmin).not.toHaveBeenCalled();
+    expect(deps.actualizarEmailAdminPeriodo).not.toHaveBeenCalled();
   });
 
   it('los contadores de facturación están registrados con los nombres esperados', () => {

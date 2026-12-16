@@ -3,7 +3,13 @@ import { logger } from '../logger';
 import { facturacionIncidenciasTotal } from '../metrics';
 import { calcularPeriodo, derivarFechasPeriodo } from './calculo';
 import { validarParametrosFacturacion } from './configuracion';
-import { emitirPeriodo, type DepsEmision, type ResultadoEmision } from './emision';
+import {
+  emitirPeriodo,
+  type CorreosFacturacion,
+  type DepsEmision,
+  type OpcionesEmision,
+  type ResultadoEmision,
+} from './emision';
 import {
   cargarConfiguracionFacturacion,
   cargarLecturasDispositivos,
@@ -12,6 +18,7 @@ import {
   guardarIncidencia,
   guardarPeriodoCalculado,
   listarFacturasFacturables,
+  listarPeriodosConCorreosPendientes,
   listarPeriodosPendientesEmision,
   obtenerPeriodoPorFactura,
   ventanaLecturasMadrid,
@@ -68,8 +75,16 @@ export interface DepsServicioFacturacion {
   ) => Promise<void>;
   eliminarIncidencia?: (facturaSuministroId: string) => Promise<void>;
   listarPeriodosPendientesEmision?: () => Promise<PeriodoGuardado[]>;
-  emitirPeriodo?: (periodoId: string, deps?: DepsEmision) => Promise<ResultadoEmision>;
+  listarPeriodosConCorreosPendientes?: (
+    maxIntentos: number,
+  ) => Promise<PeriodoGuardado[]>;
+  emitirPeriodo?: (
+    periodoId: string,
+    deps?: DepsEmision,
+    opciones?: OpcionesEmision,
+  ) => Promise<ResultadoEmision>;
   depsEmision?: DepsEmision;
+  correos?: CorreosFacturacion;
 }
 
 function mensajeError(err: unknown): string {
@@ -103,6 +118,8 @@ export async function procesarFacturacionAerotermia(
   const eliminarIncidenciaFn = deps.eliminarIncidencia ?? eliminarIncidencia;
   const listarPendientes =
     deps.listarPeriodosPendientesEmision ?? listarPeriodosPendientesEmision;
+  const listarCorreosPendientes =
+    deps.listarPeriodosConCorreosPendientes ?? listarPeriodosConCorreosPendientes;
   const emitir = deps.emitirPeriodo ?? emitirPeriodo;
   const depsEmisionBase = deps.depsEmision;
 
@@ -207,14 +224,17 @@ export async function procesarFacturacionAerotermia(
   );
   const depsEmision: DepsEmision = {
     ...depsEmisionBase,
+    ...(deps.correos ? { correos: deps.correos } : {}),
     adminConfigurado,
   };
+  const periodosEmitidosEnPasada = new Set<string>();
 
   for (const periodo of pendientes) {
     try {
       const resultado = await emitir(periodo.id, depsEmision);
       if (resultado.ok) {
         periodosEmitidos += 1;
+        periodosEmitidosEnPasada.add(periodo.id);
       } else {
         erroresEmision += 1;
         detallesError.push(
@@ -243,6 +263,64 @@ export async function procesarFacturacionAerotermia(
         },
         'Error inesperado al emitir periodo de facturación',
       );
+    }
+  }
+
+  if (parametros.envioEmailActivo) {
+    let periodosConCorreosPendientes: PeriodoGuardado[] = [];
+    try {
+      periodosConCorreosPendientes = await listarCorreosPendientes(
+        parametros.maxIntentosEmail,
+      );
+    } catch (err) {
+      erroresCalculo += 1;
+      detallesError.push(
+        `Error listando periodos con correos pendientes de emisión: ${mensajeError(err)}`,
+      );
+      logger.error(
+        { err, job: JOB_FACTURACION },
+        'Error al listar periodos con correos pendientes de facturación',
+      );
+    }
+
+    for (const periodo of periodosConCorreosPendientes) {
+      if (
+        periodo.estado !== 'emitido' ||
+        periodosEmitidosEnPasada.has(periodo.id)
+      ) {
+        continue;
+      }
+      try {
+        const resultado = await emitir(periodo.id, depsEmision);
+        if (!resultado.ok) {
+          erroresEmision += 1;
+          detallesError.push(
+            `Error procesando correos pendientes del periodo ${periodo.id}: ${resultado.error ?? 'error desconocido'}`,
+          );
+          logger.error(
+            {
+              job: JOB_FACTURACION,
+              periodo: periodo.id,
+              factura: periodo.numeroFacturaElectrica,
+            },
+            'Procesamiento de correos pendientes de facturación fallido',
+          );
+        }
+      } catch (err) {
+        erroresEmision += 1;
+        detallesError.push(
+          `Error procesando correos pendientes del periodo ${periodo.id}: ${mensajeError(err)}`,
+        );
+        logger.error(
+          {
+            err,
+            job: JOB_FACTURACION,
+            periodo: periodo.id,
+            factura: periodo.numeroFacturaElectrica,
+          },
+          'Error inesperado al procesar correos pendientes de facturación',
+        );
+      }
     }
   }
 
