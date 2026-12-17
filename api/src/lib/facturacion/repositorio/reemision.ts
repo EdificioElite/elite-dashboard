@@ -118,6 +118,11 @@ const CAMPOS_REENVIO_EMAIL = `email_estado = CASE WHEN EXCLUDED.email IS NOT NUL
             email_enviado_at = CASE WHEN EXCLUDED.email IS NOT NULL AND EXCLUDED.enviar_email THEN NULL ELSE facturacion_recibos.email_enviado_at END,
             email_error = CASE WHEN EXCLUDED.email IS NOT NULL AND EXCLUDED.enviar_email THEN NULL ELSE facturacion_recibos.email_error END`;
 
+const CAMPOS_CORREOS_INACTIVOS = `email_estado = CASE WHEN EXCLUDED.email IS NOT NULL AND EXCLUDED.enviar_email THEN 'omitido' ELSE 'no_aplica' END,
+            email_intentos = 0,
+            email_enviado_at = NULL,
+            email_error = NULL`;
+
 /**
  * Guarda una reemisión actualizando el periodo y sus recibos en sitio dentro
  * de una transacción. Los recibos existentes se actualizan por
@@ -185,6 +190,7 @@ export async function guardarReemisionPeriodo(
               admin_email_intentos = CASE WHEN $19::boolean AND admin_email_estado <> 'no_aplica' THEN 0 ELSE admin_email_intentos END,
               admin_email_enviado_at = CASE WHEN $19::boolean AND admin_email_estado <> 'no_aplica' THEN NULL ELSE admin_email_enviado_at END,
               admin_email_error = CASE WHEN $19::boolean AND admin_email_estado <> 'no_aplica' THEN NULL ELSE admin_email_error END,
+              emitido_en = COALESCE(emitido_en, NOW()),
               reemitido_at = NOW(),
               reemisiones = reemisiones + 1,
               reemision_pendiente = FALSE,
@@ -221,13 +227,20 @@ export async function guardarReemisionPeriodo(
       [periodoId, recibos.map((recibo) => recibo.piso)],
     );
 
-    const conflictEmail = reenviarEmail
-      ? `,\n            ${CAMPOS_REENVIO_EMAIL}`
-      : '';
+    const envioEmailActivo = periodo.parametros?.envioEmailActivo === true;
+    const conflictEmail = !envioEmailActivo
+      ? `,\n            ${CAMPOS_CORREOS_INACTIVOS}`
+      : reenviarEmail
+        ? `,\n            ${CAMPOS_REENVIO_EMAIL}`
+        : '';
 
     for (const recibo of recibos) {
       const elegible = recibo.email !== null && recibo.enviarEmail === true;
-      const emailEstado = elegible ? 'pendiente' : 'no_aplica';
+      const emailEstado = elegible
+        ? envioEmailActivo
+          ? 'pendiente'
+          : 'omitido'
+        : 'no_aplica';
 
       await cliente.query(
         `INSERT INTO facturacion_recibos

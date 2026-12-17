@@ -627,6 +627,57 @@ describe('procesarPeriodoReemision', () => {
     expect(createTransportMock).not.toHaveBeenCalled();
   });
 
+  it('con envío inactivo y reenviar_email=false recalcula con snapshot inactivo y no envía ni marca correos', async () => {
+    const configInactiva: ParametrosFacturacion = { ...CONFIG, envioEmailActivo: false };
+    const periodoCalculadoInactivo: PeriodoCalculado = {
+      ...PERIODO_CALCULADO,
+      parametros: configInactiva,
+      recibos: [
+        reciboCalculado(),
+        reciboCalculado({
+          idFactura: 'F-2026-001-3C',
+          piso: '3C',
+          email: 'nuevo@example.com',
+        }),
+      ],
+    };
+    const periodo = periodoGuardado({ reemisionReenviarEmail: false });
+    const capturado: { periodo: PeriodoCalculado | null } = { periodo: null };
+    const guardarReemisionPeriodo = vi.fn(
+      async (_periodoId: string, periodoGuardado: PeriodoCalculado) => {
+        capturado.periodo = periodoGuardado;
+      },
+    );
+    const deps = crearDeps({
+      cargarConfiguracion: vi.fn(async () => configInactiva),
+      calcularPeriodo: vi.fn(() => ({
+        ok: true as const,
+        periodo: periodoCalculadoInactivo,
+      })),
+      guardarReemisionPeriodo,
+    });
+
+    const resultado = await procesarPeriodoReemision(periodo, deps);
+
+    expect(resultado).toEqual({ ok: true });
+    expect(guardarReemisionPeriodo).toHaveBeenCalledWith(
+      periodo.id,
+      periodoCalculadoInactivo,
+      expect.arrayContaining([
+        expect.objectContaining({ piso: '1A' }),
+        expect.objectContaining({ piso: '3C' }),
+      ]),
+      {
+        driveFolderId: 'carpeta-1',
+        driveExcelFileId: 'excel-nuevo-resumen-F-2026-001_v2.xlsx',
+      },
+    );
+    expect(capturado.periodo?.parametros.envioEmailActivo).toBe(false);
+    expect(deps.emitirPeriodo).not.toHaveBeenCalled();
+    expect(deps.marcarCorreosOmitidosPeriodo).not.toHaveBeenCalled();
+    expect(createTransportMock).not.toHaveBeenCalled();
+  });
+
   it('con reenviar_email=true y envío inactivo no llama a SMTP y deja los correos omitidos', async () => {
     const periodo = periodoGuardado({ reemisionReenviarEmail: true });
     const deps = crearDeps({

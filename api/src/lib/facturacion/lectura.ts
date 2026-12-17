@@ -211,6 +211,7 @@ export async function listarFacturasPiso(piso: string): Promise<FacturaApi[]> {
        FROM facturacion_recibos r
        JOIN facturacion_periodos p ON p.id = r.periodo_id
       WHERE r.piso = $1
+        AND p.estado = 'emitido'
       ORDER BY p.fecha_inicio DESC`,
     [piso],
   );
@@ -226,7 +227,9 @@ export async function obtenerFacturaDescarga(
   const { rows } = await query(
     `SELECT r.piso, r.drive_file_id
        FROM facturacion_recibos r
-      WHERE r.id_factura = $1`,
+       JOIN facturacion_periodos p ON p.id = r.periodo_id
+      WHERE r.id_factura = $1
+        AND p.estado = 'emitido'`,
     [idFactura],
   );
 
@@ -247,6 +250,7 @@ export async function listarFacturasAdmin(): Promise<FacturaAdmin[]> {
             (r.drive_file_id IS NOT NULL) AS tiene_pdf
        FROM facturacion_recibos r
        JOIN facturacion_periodos p ON p.id = r.periodo_id
+      WHERE p.estado = 'emitido'
       ORDER BY p.fecha_inicio DESC, r.piso ASC`,
   );
 
@@ -273,6 +277,7 @@ export async function obtenerDetalleFacturasAdmin(
        FROM facturacion_recibos r
        JOIN facturacion_periodos p ON p.id = r.periodo_id
       WHERE r.id_factura = $1
+        AND p.estado = 'emitido'
       ORDER BY r.piso ASC`,
     [idFactura],
   );
@@ -296,6 +301,7 @@ export async function obtenerCop(): Promise<CopFila[]> {
      FROM facturaelectrica fe
      LEFT JOIN facturacion_periodos p
        ON p.numero_factura_electrica = fe.id
+      AND p.estado = 'emitido'
      LEFT JOIN facturas_suministro fs
        ON fs.id = p.factura_suministro_id
       AND fs.numero_factura = p.numero_factura_electrica
@@ -318,6 +324,7 @@ export async function listarFacturasVecinoAdmin(
        FROM facturacion_recibos r
        JOIN facturacion_periodos p ON p.id = r.periodo_id
       WHERE r.piso = $1
+        AND p.estado = 'emitido'
       ORDER BY p.fecha_inicio DESC`,
     [piso],
   );

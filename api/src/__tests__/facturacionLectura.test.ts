@@ -160,6 +160,7 @@ describe('Contrato GET /api/facturas (legacy vs nueva)', () => {
     expect(sqlNueva).toContain('FROM facturacion_recibos');
     expect(sqlNueva).toContain('JOIN facturacion_periodos');
     expect(sqlNueva).toContain('r.piso = $1');
+    expect(sqlNueva).toContain("p.estado = 'emitido'");
   });
 
   it('mantiene null como null y false en ambos modos', async () => {
@@ -321,6 +322,8 @@ describe('Descarga de facturas (legacy vs nueva)', () => {
     expect(mockGetPDFStream).toHaveBeenCalledWith('drive-123');
     const sql = String(mockQuery.mock.calls[0][0]);
     expect(sql).toContain('FROM facturacion_recibos');
+    expect(sql).toContain('JOIN facturacion_periodos');
+    expect(sql).toContain("p.estado = 'emitido'");
   });
 
   it('en modo nueva permite a admin descargar con ?piso de otro piso', async () => {
@@ -364,6 +367,8 @@ describe('Descarga de facturas (legacy vs nueva)', () => {
     expect(mockGetPDFStream).toHaveBeenCalledWith('drive-admin');
     const sql = String(mockQuery.mock.calls[0][0]);
     expect(sql).toContain('FROM facturacion_recibos');
+    expect(sql).toContain('JOIN facturacion_periodos');
+    expect(sql).toContain("p.estado = 'emitido'");
   });
 });
 
@@ -381,6 +386,7 @@ describe('Endpoints admin en modo nueva', () => {
     const sql = String(mockQuery.mock.calls[0][0]);
     expect(sql).toContain('FROM facturacion_recibos');
     expect(sql).toContain('facturacion_periodos');
+    expect(sql).toContain("p.estado = 'emitido'");
     expect(sql).toContain('tiene_pdf');
     expect(sql).toContain("AT TIME ZONE 'Europe/Madrid'");
   });
@@ -411,6 +417,7 @@ describe('Endpoints admin en modo nueva', () => {
     const sql = String(mockQuery.mock.calls[0][0]);
     expect(sql).toContain('FROM facturacion_recibos');
     expect(sql).toContain('r.id_factura = $1');
+    expect(sql).toContain("p.estado = 'emitido'");
     expect(sql).toContain("AT TIME ZONE 'Europe/Madrid'");
     expect(sql).toContain('p.fecha_inicio::timestamp');
     expect(sql).toContain('p.fecha_fin::timestamp');
@@ -447,6 +454,7 @@ describe('Endpoints admin en modo nueva', () => {
     const selectClause = sql.split('FROM facturacion_recibos')[0];
     expect(sql).toContain('FROM facturacion_recibos');
     expect(sql).toContain('r.piso = $1');
+    expect(sql).toContain("p.estado = 'emitido'");
     expect(sql).toContain("AT TIME ZONE 'Europe/Madrid'");
     expect(selectClause).not.toContain('r.piso');
     expect(mockQuery.mock.calls[1][1]).toEqual(['1A']);
@@ -486,6 +494,7 @@ describe('GET /api/admin/aerotermia/cop', () => {
     expect(typeof res.body[0].kwh_electricos).toBe('number');
     const sql = String(mockQuery.mock.calls[0][0]);
     expect(sql).toContain('facturacion_periodos');
+    expect(sql).toContain("p.estado = 'emitido'");
     expect(sql).toContain('facturas_suministro');
     expect(sql).toContain("unidad_consumo = 'kWh'");
     expect(sql).toContain("estado = 'procesada'");

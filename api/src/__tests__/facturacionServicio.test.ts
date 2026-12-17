@@ -19,6 +19,7 @@ vi.mock('../lib/logger', () => ({
 }));
 
 import { config } from '../config';
+import { calcularPeriodo } from '../lib/facturacion/calculo';
 import {
   procesarFacturacionAerotermia,
   type DepsServicioFacturacion,
@@ -356,6 +357,32 @@ describe('procesarFacturacionAerotermia', () => {
       FACTURA.id,
       'lecturas_incompletas',
       'Contador con una sola marca',
+    );
+    expect(deps.guardarPeriodoCalculado).not.toHaveBeenCalled();
+    expect(deps.eliminarIncidencia).not.toHaveBeenCalled();
+  });
+
+  it('sin lecturas guarda incidencia lecturas_incompletas y no crea periodo', async () => {
+    const deps = crearDeps({
+      cargarLecturasDispositivos: vi.fn(async () => []),
+      calcularPeriodo: vi.fn(calcularPeriodo),
+    });
+
+    const { error, resumen } = await errorResumen(
+      procesarFacturacionAerotermia(deps as unknown as DepsServicioFacturacion),
+    );
+
+    expect(error).toBeInstanceOf(Error);
+    expect(resumen).toMatchObject({
+      facturasFacturables: 1,
+      periodosCreados: 0,
+      incidencias: 1,
+      ok: false,
+    });
+    expect(deps.guardarIncidencia).toHaveBeenCalledWith(
+      FACTURA.id,
+      'lecturas_incompletas',
+      'Sin lecturas para el periodo',
     );
     expect(deps.guardarPeriodoCalculado).not.toHaveBeenCalled();
     expect(deps.eliminarIncidencia).not.toHaveBeenCalled();

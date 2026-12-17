@@ -205,6 +205,10 @@ export function calcularPeriodo(
     });
   }
 
+  if (lecturas.length === 0 || pisos.length === 0) {
+    return incidencia('lecturas_incompletas', 'Sin lecturas para el periodo');
+  }
+
   // Totales generales con Σfinal − Σinicial sin redondear (CalculosGenerales).
   let totalM3Inicial = 0;
   let totalM3Final = 0;

@@ -370,6 +370,47 @@ it('abre el modal de reemisión, envía motivo y reenvío y refresca la lista', 
   expect(getsPeriodos.length).toBeGreaterThanOrEqual(2);
 });
 
+it('advierte de que no se enviarán correos al reenviar con envío desactivado', async () => {
+  mockApi({
+    config: { ...CONFIG, envioEmailActivo: false },
+    periodos: [PERIODO_EMITIDO],
+  });
+  render(<MemoryRouter><AdminFacturacionPage /></MemoryRouter>);
+  await screen.findByText('F-EMITIDO');
+
+  await userEvent.click(screen.getByRole('button', { name: /^reemitir/i }));
+  const dialogo = await screen.findByRole('dialog');
+  const checkbox = within(dialogo).getByLabelText(/reenviar correos corregidos/i);
+  expect(
+    within(dialogo).queryByText(/los recibos quedarán como omitidos/i),
+  ).not.toBeInTheDocument();
+
+  await userEvent.click(checkbox);
+  expect(
+    within(dialogo).getByText(
+      /envío de correos desactivado: no se enviarán correos; los recibos quedarán como omitidos/i,
+    ),
+  ).toBeInTheDocument();
+});
+
+it('no advierte de envío desactivado si el envío de correos está activo', async () => {
+  mockApi({
+    config: { ...CONFIG, envioEmailActivo: true },
+    periodos: [PERIODO_EMITIDO],
+  });
+  render(<MemoryRouter><AdminFacturacionPage /></MemoryRouter>);
+  await screen.findByText('F-EMITIDO');
+
+  await userEvent.click(screen.getByRole('button', { name: /^reemitir/i }));
+  const dialogo = await screen.findByRole('dialog');
+  await userEvent.click(
+    within(dialogo).getByLabelText(/reenviar correos corregidos/i),
+  );
+  expect(
+    within(dialogo).queryByText(/los recibos quedarán como omitidos/i),
+  ).not.toBeInTheDocument();
+});
+
 it('muestra el aviso de n8n al marcar reenvío en un periodo enviado por n8n', async () => {
   mockApi({
     periodos: [{ ...PERIODO_EMITIDO, enviado_por_n8n: true }],

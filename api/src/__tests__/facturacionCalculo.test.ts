@@ -396,6 +396,16 @@ describe('calcularPeriodo: validaciones e incidencias', () => {
     expect(res.periodo.kwhTotalCalor).toBe(170);
   });
 
+  it('sin lecturas produce lecturas_incompletas con detalle explícito', () => {
+    const res = calcularPeriodo(facturaBase, configBase, [], [vecinoBase], ventanaBase);
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.incidencia).toEqual({
+      codigo: 'lecturas_incompletas',
+      detalle: 'Sin lecturas para el periodo',
+    });
+  });
+
   it('contador con una sola marca produce lecturas_incompletas', () => {
     const unaMarca = lectura({
       lecturaFin: new Date('2026-11-01T00:10:00.000Z'),

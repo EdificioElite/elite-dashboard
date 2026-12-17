@@ -1013,6 +1013,16 @@ export default function AdminFacturacionPage() {
                   Reenviar correos corregidos
                 </label>
 
+                {reenviarReemision && !envioActivo && (
+                  <p
+                    role="note"
+                    className="px-4 py-3 rounded-xl text-sm"
+                    style={{ background: 'rgba(180,130,50,.12)', color: 'var(--cocoa)' }}
+                  >
+                    Envío de correos desactivado: no se enviarán correos; los recibos quedarán como omitidos.
+                  </p>
+                )}
+
                 {reenviarReemision && reemisionPeriodo.enviado_por_n8n && (
                   <p
                     role="note"

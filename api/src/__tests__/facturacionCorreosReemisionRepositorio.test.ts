@@ -506,6 +506,96 @@ describe('facturación: reemisión repositorio', () => {
     expect(params4D[31]).toBe('no_aplica');
   });
 
+  it('reemite desde error fijando emitido_en si estaba nulo', async () => {
+    const cliente = crearCliente((sql) => {
+      if (sql.startsWith('SELECT estado')) {
+        return {
+          rows: [{ estado: 'error', emitido_en: null, reemision_reenviar_email: false }],
+        };
+      }
+      return undefined;
+    });
+    mockConnect.mockResolvedValueOnce(cliente);
+
+    await guardarReemisionPeriodo('periodo-1', PERIODO_CALCULADO, [RECIBO_1A]);
+
+    const llamadaPeriodo = cliente.query.mock.calls.find(([sql]) =>
+      sql.includes('UPDATE facturacion_periodos'),
+    );
+    expect(llamadaPeriodo).toBeDefined();
+    const [sqlPeriodo] = llamadaPeriodo!;
+    expect(sqlPeriodo).toContain("estado = 'emitido'");
+    expect(sqlPeriodo).toContain('emitido_en = COALESCE(emitido_en, NOW())');
+    expect(sqlPeriodo).toContain('reemitido_at = NOW()');
+    expect(sqlPeriodo).toContain('reemision_pendiente = FALSE');
+  });
+
+  it('con envío inactivo deja los recibos nuevos y existentes omitidos o no_aplica, sin pendientes', async () => {
+    const parametrosInactivos: ParametrosFacturacion = {
+      ...PARAMETROS,
+      envioEmailActivo: false,
+    };
+    const periodoInactivo: PeriodoCalculado = {
+      ...PERIODO_CALCULADO,
+      parametros: parametrosInactivos,
+    };
+    const cliente = crearCliente((sql) => {
+      if (sql.startsWith('SELECT estado')) {
+        return { rows: [{ estado: 'emitido', reemision_reenviar_email: false }] };
+      }
+      return undefined;
+    });
+    mockConnect.mockResolvedValueOnce(cliente);
+
+    await guardarReemisionPeriodo('periodo-1', periodoInactivo, [
+      RECIBO_1A,
+      RECIBO_3C,
+      RECIBO_4D,
+    ]);
+
+    const llamadasInsert = cliente.query.mock.calls.filter(([sql]) =>
+      sql.includes('INSERT INTO facturacion_recibos'),
+    );
+    expect(llamadasInsert).toHaveLength(3);
+    for (const [sql] of llamadasInsert) {
+      const parteUpdate = sql.split('ON CONFLICT')[1];
+      expect(parteUpdate).toContain(
+        "email_estado = CASE WHEN EXCLUDED.email IS NOT NULL AND EXCLUDED.enviar_email THEN 'omitido' ELSE 'no_aplica' END",
+      );
+      expect(parteUpdate).toContain('email_intentos = 0');
+      expect(parteUpdate).toContain('email_enviado_at = NULL');
+      expect(parteUpdate).toContain('email_error = NULL');
+      expect(parteUpdate).not.toContain("THEN 'pendiente'");
+    }
+
+    const recibosPorPiso = new Map<string, unknown[]>();
+    for (const [, params] of llamadasInsert) {
+      recibosPorPiso.set(params?.[2] as string, params as unknown[]);
+    }
+    expect(recibosPorPiso.get('1A')?.[31]).toBe('omitido');
+    expect(recibosPorPiso.get('3C')?.[31]).toBe('omitido');
+    expect(recibosPorPiso.get('4D')?.[31]).toBe('no_aplica');
+
+    const recibosSimulados = [...recibosPorPiso.values()].map((params) => ({
+      piso: params[2] as string,
+      emailEstado: params[31] as string,
+      emailIntentos: 0,
+    }));
+    mockQuery.mockImplementationOnce(async (sql: string, params?: unknown[]) => {
+      expect(sql).toContain("r.email_estado IN ('pendiente', 'error')");
+      const maxIntentos = Number(params?.[0]);
+      const hayPendientes = recibosSimulados.some(
+        (recibo) =>
+          (recibo.emailEstado === 'pendiente' || recibo.emailEstado === 'error') &&
+          recibo.emailIntentos < maxIntentos,
+      );
+      return { rows: hayPendientes ? [FILA_PERIODO] : [] };
+    });
+    expect(await listarPeriodosConCorreosPendientes(PARAMETROS.maxIntentosEmail)).toEqual(
+      [],
+    );
+  });
+
   it('hace rollback y rethrown si falla la transacción de reemisión', async () => {
     const errorTransaccion = new Error('fallo al insertar recibo');
     const cliente = crearCliente((sql) => {
