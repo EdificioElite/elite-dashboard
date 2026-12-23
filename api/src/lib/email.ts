@@ -1,6 +1,18 @@
 import nodemailer from 'nodemailer';
 import { config } from '../config';
 
+export interface AdjuntoCorreo {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+}
+
+export interface SentEmailAttachment {
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
 export interface SentEmail {
   to: string;
   subject: string;
@@ -9,6 +21,19 @@ export interface SentEmail {
   url: string;
   token: string;
   sentAt: Date;
+  cc?: string;
+  replyTo?: string;
+  attachments?: SentEmailAttachment[];
+}
+
+export interface MensajeConAdjuntos {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  attachments: AdjuntoCorreo[];
+  cc?: string;
+  replyTo?: string;
 }
 
 export const sentEmails: SentEmail[] = [];
@@ -97,5 +122,40 @@ export async function sendResetEmail(to: string, token: string) {
 <p><a href="${url}">${url}</a></p>
 <p>Este enlace expirará en 1 hora.</p>
 <p>Si no solicitaste este cambio, ignora este email.</p>`),
+  });
+}
+
+export async function enviarCorreoConAdjuntos(
+  mensaje: MensajeConAdjuntos,
+): Promise<void> {
+  if (config.mockEmail) {
+    sentEmails.push({
+      to: mensaje.to,
+      subject: mensaje.subject,
+      text: mensaje.text,
+      html: mensaje.html,
+      url: '',
+      token: '',
+      sentAt: new Date(),
+      ...(mensaje.cc ? { cc: mensaje.cc } : {}),
+      ...(mensaje.replyTo ? { replyTo: mensaje.replyTo } : {}),
+      attachments: mensaje.attachments.map((adjunto) => ({
+        filename: adjunto.filename,
+        contentType: adjunto.contentType,
+        size: adjunto.content.length,
+      })),
+    });
+    return;
+  }
+
+  await transporter.sendMail({
+    from: `"Edificio Elite" <${config.smtpUser}>`,
+    to: mensaje.to,
+    ...(mensaje.cc ? { cc: mensaje.cc } : {}),
+    ...(mensaje.replyTo ? { replyTo: mensaje.replyTo } : {}),
+    subject: mensaje.subject,
+    text: mensaje.text,
+    html: mensaje.html,
+    attachments: mensaje.attachments,
   });
 }

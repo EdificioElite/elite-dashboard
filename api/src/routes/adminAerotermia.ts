@@ -5,6 +5,13 @@ import { requireRole } from '../middleware/roles';
 import { logger } from '../lib/logger';
 import { getPDFStream } from '../lib/googleDrive';
 import { clientFromRequest, facturasDescargasTotal } from '../lib/metrics';
+import { config } from '../config';
+import {
+  listarFacturasAdmin,
+  obtenerFacturaDescarga,
+  obtenerDetalleFacturasAdmin,
+  obtenerCop,
+} from '../lib/facturacion/lectura';
 
 const MODO_CALEFACCION_UMBRAL = 29;
 const MODO_REFRIGERACION_UMBRAL = 21;
@@ -102,6 +109,11 @@ router.get('/admin/aerotermia/consumos', authMiddleware, requireRole('directiva'
 
 router.get('/admin/aerotermia/facturas', authMiddleware, requireRole('directiva', 'admin'), async (_req: Request, res: Response) => {
   try {
+    if (config.facturacionFuenteRecibos === 'nueva') {
+      res.json(await listarFacturasAdmin());
+      return;
+    }
+
     const result = await query(`
       SELECT
         f.id_factura,
@@ -132,22 +144,38 @@ router.get('/admin/aerotermia/facturas', authMiddleware, requireRole('directiva'
 
 router.get('/admin/aerotermia/facturas/:id_factura/descargar', authMiddleware, requireRole('directiva', 'admin'), async (req: Request, res: Response) => {
   try {
-    const { id_factura } = req.params;
+    const id_factura = req.params.id_factura as string;
 
-    const result = await query(
-      'SELECT drive_file_id FROM facturas WHERE id_factura = $1',
-      [id_factura]
-    );
+    let driveFileId: string | null;
 
-    if (result.rows.length === 0) {
-      res.status(404).json({ error: 'Factura no encontrada' });
-      return;
-    }
+    if (config.facturacionFuenteRecibos === 'nueva') {
+      const factura = await obtenerFacturaDescarga(id_factura, null, true);
+      if (!factura) {
+        res.status(404).json({ error: 'Factura no encontrada' });
+        return;
+      }
+      if (!factura.driveFileId) {
+        res.status(404).json({ error: 'Esta factura no tiene archivo adjunto' });
+        return;
+      }
+      driveFileId = factura.driveFileId;
+    } else {
+      const result = await query(
+        'SELECT drive_file_id FROM facturas WHERE id_factura = $1',
+        [id_factura]
+      );
 
-    const factura = result.rows[0];
-    if (!factura.drive_file_id) {
-      res.status(404).json({ error: 'Esta factura no tiene archivo adjunto' });
-      return;
+      if (result.rows.length === 0) {
+        res.status(404).json({ error: 'Factura no encontrada' });
+        return;
+      }
+
+      const factura = result.rows[0];
+      if (!factura.drive_file_id) {
+        res.status(404).json({ error: 'Esta factura no tiene archivo adjunto' });
+        return;
+      }
+      driveFileId = factura.drive_file_id;
     }
 
     const fileName = `factura-${id_factura}.pdf`;
@@ -157,7 +185,7 @@ router.get('/admin/aerotermia/facturas/:id_factura/descargar', authMiddleware, r
 
     facturasDescargasTotal.inc({ client: clientFromRequest(req), scope: 'admin' });
 
-    const stream = await getPDFStream(factura.drive_file_id);
+    const stream = await getPDFStream(driveFileId!);
     stream.pipe(res);
   } catch (err) {
     logger.error(err, 'Admin aerotermia factura download error');
@@ -169,7 +197,12 @@ router.get('/admin/aerotermia/facturas/:id_factura/descargar', authMiddleware, r
 
 router.get('/admin/aerotermia/facturas/:id_factura', authMiddleware, requireRole('directiva', 'admin'), async (req: Request, res: Response) => {
   try {
-    const { id_factura } = req.params;
+    const id_factura = req.params.id_factura as string;
+
+    if (config.facturacionFuenteRecibos === 'nueva') {
+      res.json(await obtenerDetalleFacturasAdmin(id_factura));
+      return;
+    }
 
     const result = await query(`
       SELECT
@@ -200,6 +233,11 @@ router.get('/admin/aerotermia/facturas/:id_factura', authMiddleware, requireRole
 
 router.get('/admin/aerotermia/cop', authMiddleware, requireRole('directiva', 'admin'), async (_req: Request, res: Response) => {
   try {
+    if (config.facturacionFuenteRecibos === 'nueva') {
+      res.json(await obtenerCop());
+      return;
+    }
+
     const result = await query(`
       SELECT
         fe.id,

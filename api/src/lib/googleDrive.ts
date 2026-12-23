@@ -66,17 +66,22 @@ function escapeDriveQueryValue(value: string): string {
 }
 
 /**
- * Busca (o crea) cada tramo de `ruta` colgando de `config.googleDriveFolderId`.
- * Devuelve el id de la carpeta final y cachea cada tramo resuelto.
+ * Busca (o crea) cada tramo de `ruta` colgando de `carpetaPadreId` o, si no se
+ * indica, de `config.googleDriveFolderId`. Devuelve el id de la carpeta final y
+ * cachea cada tramo resuelto.
  */
-export async function ensureFolderPath(ruta: string[]): Promise<string> {
+export async function ensureFolderPath(
+  ruta: string[],
+  carpetaPadreId?: string
+): Promise<string> {
   const drive = getDrive();
   const tramos = ruta.map((tramo) => tramo.trim()).filter((tramo) => tramo);
-  let parentId = config.googleDriveFolderId;
+  const raizId = carpetaPadreId ?? config.googleDriveFolderId;
+  let parentId = raizId;
 
   for (let i = 0; i < tramos.length; i++) {
     const nombre = tramos[i];
-    const cacheKey = tramos.slice(0, i + 1).join('/');
+    const cacheKey = `${raizId}:${tramos.slice(0, i + 1).join('/')}`;
 
     const cached = folderPathCache.get(cacheKey);
     if (cached) {
@@ -134,19 +139,23 @@ export async function existeArchivoEnCarpeta(
   return (existing.data.files?.length ?? 0) > 0;
 }
 
-async function uploadPDFToFolder(
+/**
+ * Sube un archivo a una carpeta de Drive con el MIME indicado y devuelve su id.
+ */
+export async function subirArchivoDrive(
   buffer: Buffer,
-  fileName: string,
-  folderId: string
+  nombre: string,
+  carpetaId: string,
+  mimeType: string
 ): Promise<string> {
   const drive = getDrive();
   const response = await drive.files.create({
     requestBody: {
-      name: fileName,
-      parents: [folderId],
+      name: nombre,
+      parents: [carpetaId],
     },
     media: {
-      mimeType: 'application/pdf',
+      mimeType,
       body: Readable.from(buffer),
     },
   });
@@ -154,8 +163,54 @@ async function uploadPDFToFolder(
   if (!fileId) {
     throw new Error('Google Drive no devolvio ID de archivo');
   }
-  logger.info({ fileId, fileName, folderId }, 'PDF uploaded to Google Drive');
+  logger.info(
+    { fileId, nombre, carpetaId, mimeType },
+    'File uploaded to Google Drive'
+  );
   return fileId;
+}
+
+/**
+ * Devuelve el id del primer archivo con ese nombre en la carpeta, o null.
+ */
+export async function buscarArchivoEnCarpeta(
+  nombre: string,
+  carpetaId: string
+): Promise<string | null> {
+  const drive = getDrive();
+  const existing = await drive.files.list({
+    q: `name='${escapeDriveQueryValue(nombre)}' and '${escapeDriveQueryValue(carpetaId)}' in parents and trashed=false`,
+    fields: 'files(id)',
+    pageSize: 1,
+  });
+  return existing.data.files?.[0]?.id ?? null;
+}
+
+/**
+ * Sustituye el contenido binario de un archivo existente de Drive.
+ */
+export async function actualizarContenidoArchivoDrive(
+  fileId: string,
+  buffer: Buffer,
+  mimeType: string
+): Promise<void> {
+  const drive = getDrive();
+  await drive.files.update({
+    fileId,
+    media: {
+      mimeType,
+      body: Readable.from(buffer),
+    },
+  });
+  logger.info({ fileId, mimeType }, 'File content updated in Google Drive');
+}
+
+async function uploadPDFToFolder(
+  buffer: Buffer,
+  fileName: string,
+  folderId: string
+): Promise<string> {
+  return subirArchivoDrive(buffer, fileName, folderId, 'application/pdf');
 }
 
 export async function uploadFacturaPDF(

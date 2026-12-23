@@ -113,4 +113,14 @@ node -e "
     .catch(e => { console.error(e); process.exit(1); });
 "
 
+echo "Seeding facturación aerotermia..."
+node -e "
+  const { Pool } = require('pg');
+  const fs = require('fs');
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  pool.query(fs.readFileSync('/app/init/06-seed-facturacion.sql', 'utf-8'))
+    .then(() => { console.log('Facturación aerotermia seed complete'); return pool.end(); })
+    .catch(e => { console.error(e); process.exit(1); });
+"
+
 echo "Init complete"

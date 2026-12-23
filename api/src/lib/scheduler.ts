@@ -52,6 +52,68 @@ export interface Dependencias {
   guardarEjecucion?: (datos: EjecucionTareaInput) => Promise<unknown>;
 }
 
+export interface PoolLockTarea {
+  connect: () => Promise<PoolClient>;
+}
+
+export type ResultadoConLock<T> =
+  | { ejecutada: true; resultado: T }
+  | { ejecutada: false };
+
+/**
+ * Ejecuta `fn` bajo el advisory lock de sesión de la tarea. La conexión se
+ * libera siempre; si falla el unlock se destruye para no devolver al pool una
+ * sesión con el lock vivo. Si el lock está ocupado devuelve `ejecutada:false`.
+ */
+export async function conLockDeTarea<T>(
+  nombre: string,
+  fn: () => Promise<T>,
+  deps: { pool?: PoolLockTarea } = {},
+): Promise<ResultadoConLock<T>> {
+  const db = deps.pool ?? pool;
+  const cliente = await db.connect();
+  let bloqueada = false;
+  let errorLiberacion: Error | null = null;
+
+  try {
+    const resultado = await cliente.query(
+      'SELECT pg_try_advisory_lock(hashtext($1), hashtext($2)) AS locked',
+      [LOCK_NAMESPACE, nombre],
+    );
+    bloqueada = resultado.rows[0]?.locked === true;
+
+    if (!bloqueada) {
+      return { ejecutada: false };
+    }
+
+    const valor = await fn();
+    return { ejecutada: true, resultado: valor };
+  } finally {
+    if (bloqueada) {
+      try {
+        await cliente.query(
+          'SELECT pg_advisory_unlock(hashtext($1), hashtext($2))',
+          [LOCK_NAMESPACE, nombre],
+        );
+      } catch (err) {
+        errorLiberacion = err as Error;
+        logger.error({ err, job: nombre }, 'Tarea: fallo al liberar el lock');
+      }
+    }
+    try {
+      if (errorLiberacion) {
+        // Destruir la conexión si el unlock falló: si vuelve al pool,
+        // el lock de sesión seguiría vivo y la tarea no volvería a correr.
+        cliente.release(errorLiberacion);
+      } else {
+        cliente.release();
+      }
+    } catch (err) {
+      logger.error({ err, job: nombre }, 'Tarea: fallo al devolver la conexión al pool');
+    }
+  }
+}
+
 export function crearPlanificador(deps: Dependencias = {}): Planificador {
   const db = deps.pool ?? pool;
   const cronLib = deps.cron ?? cron;
@@ -110,9 +172,6 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
     inicializarEstado(tarea);
 
     await ejecutarConCaptura(async (captura) => {
-      let cliente: PoolClient | null = null;
-      let bloqueada = false;
-      let errorLiberacion: Error | null = null;
       let inicioMs = Date.now();
       let inicioIso = new Date(inicioMs).toISOString();
       let pendiente: { outcome: OutcomeEjecucion; finMs: number; err: unknown | null } | null = null;
@@ -144,14 +203,60 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
       };
 
       try {
-        cliente = await db.connect();
-        const resultado = await cliente.query(
-          'SELECT pg_try_advisory_lock(hashtext($1), hashtext($2)) AS locked',
-          [LOCK_NAMESPACE, tarea.nombre],
-        );
-        bloqueada = resultado.rows[0]?.locked === true;
+        const resultado = await conLockDeTarea(
+          tarea.nombre,
+          async () => {
+            const inicio = Date.now();
+            inicioMs = inicio;
+            inicioIso = new Date(inicio).toISOString();
+            tareasEnCurso.set({ job: tarea.nombre }, 1);
+            actualizarEstado(tarea.nombre, { enCurso: true, ultimoError: null });
+            logger.info({ job: tarea.nombre }, 'Tarea iniciada');
 
-        if (!bloqueada) {
+            try {
+              await tarea.handler();
+              const finMs = Date.now();
+              const duracionMs = finMs - inicio;
+              const ahora = new Date(finMs).toISOString();
+              actualizarEstado(tarea.nombre, {
+                ultimaEjecucion: ahora,
+                ultimoIntento: ahora,
+                duracionMs,
+                ultimoOutcome: 'success',
+                enCurso: false,
+                ultimoError: null,
+              });
+              tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'success' });
+              tareasUltimaEjecucionTimestamp.set({ job: tarea.nombre }, Date.now() / 1000);
+              tareasDuracionSegundos.set({ job: tarea.nombre }, duracionMs / 1000);
+              logger.info({ job: tarea.nombre, durationMs: duracionMs }, 'Tarea completada');
+              pendiente = { outcome: 'success', finMs, err: null };
+            } catch (err) {
+              const finMs = Date.now();
+              const duracionMs = finMs - inicio;
+              const ahora = new Date(finMs).toISOString();
+              actualizarEstado(tarea.nombre, {
+                ultimaEjecucion: ahora,
+                ultimoIntento: ahora,
+                duracionMs,
+                ultimoOutcome: 'error',
+                enCurso: false,
+                ultimoError: mensajeError(err),
+              });
+              tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'error' });
+              tareasUltimaEjecucionTimestamp.set({ job: tarea.nombre }, Date.now() / 1000);
+              tareasDuracionSegundos.set({ job: tarea.nombre }, duracionMs / 1000);
+              logger.error({ err, job: tarea.nombre, durationMs: duracionMs }, 'Tarea fallida');
+              pendiente = { outcome: 'error', finMs, err };
+            } finally {
+              tareasEnCurso.set({ job: tarea.nombre }, 0);
+              actualizarEstado(tarea.nombre, { enCurso: false });
+            }
+          },
+          { pool: db },
+        );
+
+        if (!resultado.ejecutada) {
           actualizarEstado(tarea.nombre, {
             ultimoIntento: new Date().toISOString(),
             ultimoOutcome: 'skipped',
@@ -159,53 +264,6 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
           tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'skipped' });
           logger.warn({ job: tarea.nombre }, 'Tarea omitida: ya en ejecución');
           return;
-        }
-
-        const inicio = Date.now();
-        inicioMs = inicio;
-        inicioIso = new Date(inicio).toISOString();
-        tareasEnCurso.set({ job: tarea.nombre }, 1);
-        actualizarEstado(tarea.nombre, { enCurso: true, ultimoError: null });
-        logger.info({ job: tarea.nombre }, 'Tarea iniciada');
-
-        try {
-          await tarea.handler();
-          const finMs = Date.now();
-          const duracionMs = finMs - inicio;
-          const ahora = new Date(finMs).toISOString();
-          actualizarEstado(tarea.nombre, {
-            ultimaEjecucion: ahora,
-            ultimoIntento: ahora,
-            duracionMs,
-            ultimoOutcome: 'success',
-            enCurso: false,
-            ultimoError: null,
-          });
-          tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'success' });
-          tareasUltimaEjecucionTimestamp.set({ job: tarea.nombre }, Date.now() / 1000);
-          tareasDuracionSegundos.set({ job: tarea.nombre }, duracionMs / 1000);
-          logger.info({ job: tarea.nombre, durationMs: duracionMs }, 'Tarea completada');
-          pendiente = { outcome: 'success', finMs, err: null };
-        } catch (err) {
-          const finMs = Date.now();
-          const duracionMs = finMs - inicio;
-          const ahora = new Date(finMs).toISOString();
-          actualizarEstado(tarea.nombre, {
-            ultimaEjecucion: ahora,
-            ultimoIntento: ahora,
-            duracionMs,
-            ultimoOutcome: 'error',
-            enCurso: false,
-            ultimoError: mensajeError(err),
-          });
-          tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'error' });
-          tareasUltimaEjecucionTimestamp.set({ job: tarea.nombre }, Date.now() / 1000);
-          tareasDuracionSegundos.set({ job: tarea.nombre }, duracionMs / 1000);
-          logger.error({ err, job: tarea.nombre, durationMs: duracionMs }, 'Tarea fallida');
-          pendiente = { outcome: 'error', finMs, err };
-        } finally {
-          tareasEnCurso.set({ job: tarea.nombre }, 0);
-          actualizarEstado(tarea.nombre, { enCurso: false });
         }
       } catch (err) {
         const finMs = Date.now();
@@ -219,31 +277,6 @@ export function crearPlanificador(deps: Dependencias = {}): Planificador {
         tareasEjecucionesTotal.inc({ job: tarea.nombre, outcome: 'error' });
         logger.error({ err, job: tarea.nombre }, 'Tarea fallida al obtener o liberar el lock');
         pendiente = { outcome: 'error', finMs, err };
-      } finally {
-        if (cliente) {
-          if (bloqueada) {
-            try {
-              await cliente.query(
-                'SELECT pg_advisory_unlock(hashtext($1), hashtext($2))',
-                [LOCK_NAMESPACE, tarea.nombre],
-              );
-            } catch (err) {
-              errorLiberacion = err as Error;
-              logger.error({ err, job: tarea.nombre }, 'Tarea: fallo al liberar el lock');
-            }
-          }
-          try {
-            if (errorLiberacion) {
-              // Destruir la conexión si el unlock falló: si vuelve al pool,
-              // el lock de sesión seguiría vivo y la tarea no volvería a correr.
-              cliente.release(errorLiberacion);
-            } else {
-              cliente.release();
-            }
-          } catch (err) {
-            logger.error({ err, job: tarea.nombre }, 'Tarea: fallo al devolver la conexión al pool');
-          }
-        }
       }
 
       if (pendiente) {

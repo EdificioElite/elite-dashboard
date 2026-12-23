@@ -17,7 +17,7 @@ vi.mock('../lib/metrics', () => ({
   tareasEnCurso: { set: metric.enCurso },
 }));
 
-import { crearPlanificador } from '../lib/scheduler';
+import { crearPlanificador, conLockDeTarea } from '../lib/scheduler';
 import { logger } from '../lib/logger';
 
 const fakeCron = {
@@ -361,5 +361,148 @@ describe('crearPlanificador', () => {
 
   it('rechaza una zona horaria inválida', () => {
     expect(() => crear({ pool: fakePool(true).pool as any, cron: fakeCron as any, timezone: 'No/Existe' })).toThrow();
+  });
+});
+
+function fakePoolConLocks() {
+  const locks = new Set<string>();
+  const client = {
+    query: vi.fn(async (sql: string, params?: unknown[]) => {
+      const texto = String(sql);
+      const clave = `${params?.[0]}:${params?.[1]}`;
+      if (texto.includes('pg_try_advisory_lock')) {
+        if (locks.has(clave)) return { rows: [{ locked: false }] };
+        locks.add(clave);
+        return { rows: [{ locked: true }] };
+      }
+      if (texto.includes('pg_advisory_unlock')) {
+        locks.delete(clave);
+        return { rows: [{ pg_advisory_unlock: true }] };
+      }
+      return { rows: [] };
+    }),
+    release: vi.fn(),
+  };
+  return { pool: { connect: vi.fn(async () => client) }, client, locks };
+}
+
+describe('conLockDeTarea', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    guardarEjecucion.mockReset();
+    guardarEjecucion.mockResolvedValue(1);
+  });
+
+  it('devuelve ejecutada=false si el lock está ocupado y no ejecuta fn', async () => {
+    const { pool, client } = fakePool(false);
+    const fn = vi.fn(async () => 'valor');
+
+    const resultado = await conLockDeTarea('prueba', fn, { pool: pool as any });
+
+    expect(resultado).toEqual({ ejecutada: false });
+    expect(fn).not.toHaveBeenCalled();
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringContaining('pg_try_advisory_lock'),
+      ['dashboard-tareas', 'prueba'],
+    );
+    expect(client.query).not.toHaveBeenCalledWith(
+      expect.stringContaining('pg_advisory_unlock'),
+      expect.anything(),
+    );
+    expect(client.release).toHaveBeenCalledWith();
+  });
+
+  it('ejecuta fn bajo lock, libera y devuelve el resultado', async () => {
+    const { pool, client } = fakePool(true);
+    const fn = vi.fn(async () => 42);
+
+    const resultado = await conLockDeTarea('prueba', fn, { pool: pool as any });
+
+    expect(resultado).toEqual({ ejecutada: true, resultado: 42 });
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringContaining('pg_advisory_unlock'),
+      ['dashboard-tareas', 'prueba'],
+    );
+    expect(client.release).toHaveBeenCalledWith();
+  });
+
+  it('libera el lock aunque fn falle y propaga el error', async () => {
+    const { pool, client } = fakePool(true);
+    const fn = vi.fn(async () => {
+      throw new Error('fallo');
+    });
+
+    await expect(conLockDeTarea('prueba', fn, { pool: pool as any })).rejects.toThrow('fallo');
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringContaining('pg_advisory_unlock'),
+      ['dashboard-tareas', 'prueba'],
+    );
+    expect(client.release).toHaveBeenCalledWith();
+  });
+
+  it('destruye la conexión si falla el unlock y conserva el resultado', async () => {
+    const client = {
+      query: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ locked: true }] })
+        .mockRejectedValueOnce(new Error('unlock failed')),
+      release: vi.fn(),
+    };
+    const pool = { connect: vi.fn().mockResolvedValue(client) };
+
+    const resultado = await conLockDeTarea('prueba', async () => 'ok', { pool: pool as any });
+
+    expect(resultado).toEqual({ ejecutada: true, resultado: 'ok' });
+    expect(client.release).toHaveBeenCalledWith(expect.any(Error));
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('exclusión mutua: conLockDeTarea queda bloqueado mientras planificador.ejecutar tiene el lock', async () => {
+    const { pool } = fakePoolConLocks();
+    const p = crear({ pool: pool as any, cron: fakeCron as any });
+    let liberar!: () => void;
+    const handler = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          liberar = resolve;
+        }),
+    );
+    const ejecucion = p.ejecutar({ nombre: 'misma', expresion: '* * * * *', handler });
+    await vi.waitFor(() => expect(handler).toHaveBeenCalled());
+
+    const fn = vi.fn(async () => 'no debería');
+    const segundo = await conLockDeTarea('misma', fn, { pool: pool as any });
+
+    expect(segundo).toEqual({ ejecutada: false });
+    expect(fn).not.toHaveBeenCalled();
+
+    liberar();
+    await ejecucion;
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('exclusión mutua: planificador.ejecutar queda skipped mientras conLockDeTarea tiene el lock', async () => {
+    const { pool } = fakePoolConLocks();
+    const p = crear({ pool: pool as any, cron: fakeCron as any });
+    let liberar!: () => void;
+    const dentro = conLockDeTarea(
+      'misma',
+      () =>
+        new Promise<string>((resolve) => {
+          liberar = () => resolve('ok');
+        }),
+      { pool: pool as any },
+    );
+    await vi.waitFor(() => expect(liberar).toBeTypeOf('function'));
+
+    const handler = vi.fn(async () => undefined);
+    await p.ejecutar({ nombre: 'misma', expresion: '* * * * *', handler });
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(metric.inc).toHaveBeenCalledWith({ job: 'misma', outcome: 'skipped' });
+    expect(p.estado()[0]).toMatchObject({ ultimoOutcome: 'skipped' });
+
+    liberar();
+    await expect(dentro).resolves.toEqual({ ejecutada: true, resultado: 'ok' });
   });
 });

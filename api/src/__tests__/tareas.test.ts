@@ -3,12 +3,16 @@ import { registrarTareas } from '../lib/tareas';
 import { crearPlanificador } from '../lib/scheduler';
 import { ejecutarFacturasEnHijo } from '../lib/facturasChild';
 import { sincronizarConsumoElectrico } from '../lib/datadis';
+import { procesarFacturacionAerotermia } from '../lib/facturacion/servicio';
 
 vi.mock('../lib/facturasChild', () => ({
   ejecutarFacturasEnHijo: vi.fn(async () => undefined),
 }));
 vi.mock('../lib/datadis', () => ({
   sincronizarConsumoElectrico: vi.fn(async () => undefined),
+}));
+vi.mock('../lib/facturacion/servicio', () => ({
+  procesarFacturacionAerotermia: vi.fn(async () => ({ ok: true })),
 }));
 
 const planificador = () => ({ registrarTarea: vi.fn() }) as any;
@@ -29,7 +33,7 @@ describe('registrarTareas', () => {
     }));
   });
 
-  it('no registra sin credenciales o con el planificador apagado', () => {
+  it('no registra sin credenciales ni con el planificador apagado', () => {
     const p = planificador();
     registrarTareas(p, {
       schedulerEnabled: true,
@@ -38,14 +42,22 @@ describe('registrarTareas', () => {
       imapUser: '',
       imapPass: 'p',
     });
-    registrarTareas(p, {
+    expect(p.registrarTarea).not.toHaveBeenCalledWith(expect.objectContaining({
+      nombre: 'datadis-consumo',
+    }));
+    expect(p.registrarTarea).not.toHaveBeenCalledWith(expect.objectContaining({
+      nombre: 'facturas-email',
+    }));
+
+    const apagado = planificador();
+    registrarTareas(apagado, {
       schedulerEnabled: false,
       datadisUser: 'u',
       datadisPassword: 'p',
       imapUser: 'u',
       imapPass: 'p',
     });
-    expect(p.registrarTarea).not.toHaveBeenCalled();
+    expect(apagado.registrarTarea).not.toHaveBeenCalled();
   });
 
   it('deja la tarea visible en estado()', () => {
@@ -80,7 +92,12 @@ describe('registrarTareas', () => {
     registrarTareas(p, {
       schedulerEnabled: true, imapUser: 'u', imapPass: 'p', handlerFacturas: vi.fn(),
     });
-    expect(p.registrarTarea).not.toHaveBeenCalled();
+    expect(p.registrarTarea).not.toHaveBeenCalledWith(expect.objectContaining({
+      nombre: 'facturas-email',
+    }));
+    expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({
+      nombre: 'facturacion-aerotermia',
+    }));
   });
 
   it('registra datadis y facturas de forma independiente', () => {
@@ -90,8 +107,9 @@ describe('registrarTareas', () => {
       datadisUser: 'u', datadisPassword: 'p', handlerDatadis: vi.fn(),
       imapUser: '', imapPass: '', handlerFacturas: vi.fn(),
     });
-    expect(p.registrarTarea).toHaveBeenCalledTimes(1);
+    expect(p.registrarTarea).toHaveBeenCalledTimes(2);
     expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({ nombre: 'datadis-consumo' }));
+    expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({ nombre: 'facturacion-aerotermia' }));
   });
 
   it('registra facturas-email aunque falten las credenciales de Datadis', () => {
@@ -100,9 +118,26 @@ describe('registrarTareas', () => {
       schedulerEnabled: true,
       imapUser: 'u', imapPass: 'p', facturasEmailEnabled: true, handlerFacturas: vi.fn(),
     });
-    expect(p.registrarTarea).toHaveBeenCalledTimes(1);
+    expect(p.registrarTarea).toHaveBeenCalledTimes(2);
     expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({
       nombre: 'facturas-email', expresion: '5 * * * *',
+    }));
+    expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({
+      nombre: 'facturacion-aerotermia',
+    }));
+  });
+
+  it('registra facturacion-aerotermia a diario sin credenciales de Datadis ni IMAP', () => {
+    const p = planificador();
+    registrarTareas(p, {
+      schedulerEnabled: true,
+      imapUser: '',
+      imapPass: '',
+    });
+    expect(p.registrarTarea).toHaveBeenCalledTimes(1);
+    expect(p.registrarTarea).toHaveBeenCalledWith(expect.objectContaining({
+      nombre: 'facturacion-aerotermia',
+      expresion: '0 8 * * *',
     }));
   });
 
@@ -118,9 +153,10 @@ describe('registrarTareas', () => {
       facturasEmailEnabled: true,
       handlerFacturas: vi.fn(),
     });
-    expect(p.estado()).toEqual([
+    expect(p.estado()).toEqual(expect.arrayContaining([
       expect.objectContaining({ nombre: 'facturas-email', expresion: '5 * * * *' }),
-    ]);
+      expect.objectContaining({ nombre: 'facturacion-aerotermia', expresion: '0 8 * * *' }),
+    ]));
   });
 
   it('ejecuta la ingesta en un proceso hijo por defecto', async () => {
@@ -153,5 +189,20 @@ describe('registrarTareas', () => {
     const tarea = p.registrarTarea.mock.calls[0][0];
     await tarea.handler();
     expect(sincronizarConsumoElectrico).toHaveBeenCalledTimes(1);
+  });
+
+  it('el handler por defecto de facturacion-aerotermia ejecuta el orquestador', async () => {
+    vi.mocked(procesarFacturacionAerotermia).mockClear();
+    const p = planificador();
+    registrarTareas(p, {
+      schedulerEnabled: true,
+      imapUser: '',
+      imapPass: '',
+    });
+    const tarea = p.registrarTarea.mock.calls.find(
+      (call: Array<{ nombre: string }>) => call[0].nombre === 'facturacion-aerotermia',
+    )[0];
+    await tarea.handler();
+    expect(procesarFacturacionAerotermia).toHaveBeenCalledTimes(1);
   });
 });
